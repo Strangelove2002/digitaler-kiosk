@@ -1,5 +1,5 @@
 # Baut bei jedem veröffentlichten Release das Linux-Paket und hängt es als kiosk-linux.tar.gz an.
-# Download danach immer unter: https://github.com/<NAME>/<REPO>/releases/latest/download/kiosk-linux.tar.gz
+# Download danach immer unter: https://github.com/Strangelove2002/digitaler-kiosk/releases/latest/download/kiosk-linux.tar.gz
 name: Linux-Paket bauen
 
 on:
@@ -26,6 +26,10 @@ jobs:
       - name: Linux-Paket erstellen
         run: |
           dotnet publish src/Kiosk.Host -c Release -r linux-x64 --self-contained true -o publish-linux
+          # Sicherheitsprüfung: ohne Weboberfläche kein Paket
+          for f in Kiosk.Host wwwroot/index.html wwwroot/app.js wwwroot/admin.js wwwroot/app.css; do
+            test -f "publish-linux/$f" || { echo "::error::$f fehlt im Paket"; exit 1; }
+          done
           cp linux/install.sh linux/kiosk.service publish-linux/
           tar -czf kiosk-linux.tar.gz -C publish-linux .
 
