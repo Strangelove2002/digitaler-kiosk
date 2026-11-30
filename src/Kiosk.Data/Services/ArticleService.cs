@@ -4,7 +4,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kiosk.Data.Services;
 
-public record ArticleInput(string Name, int CategoryId, decimal Price, int MinStock, int InitialStock = 0);
+/// <param name="PurchasePrice">Einkaufspreis je Stück; null = keiner hinterlegt. Bei UpdateAsync wird der Wert immer übernommen.</param>
+public record ArticleInput(string Name, int CategoryId, decimal Price, int MinStock, int InitialStock = 0, decimal? PurchasePrice = null);
 
 public class ArticleService
 {
@@ -61,6 +62,8 @@ public class ArticleService
         if (i.Price <= 0) return "Der Preis muss größer als 0 sein.";
         if (i.MinStock < 0) return "Der Mindestbestand darf nicht negativ sein.";
         if (i.InitialStock < 0) return "Der Anfangsbestand darf nicht negativ sein.";
+        if (i.PurchasePrice is < 0) return "Der Einkaufspreis darf nicht negativ sein.";
+        if (i.PurchasePrice is > 100_000) return "Der Einkaufspreis ist unrealistisch hoch.";
         return null;
     }
 
@@ -78,7 +81,8 @@ public class ArticleService
             CategoryId = input.CategoryId,
             Price = input.Price,
             MinStock = input.MinStock,
-            Stock = input.InitialStock
+            Stock = input.InitialStock,
+            PurchasePrice = input.PurchasePrice is null ? null : Math.Round(input.PurchasePrice.Value, 2)
         };
         db.Articles.Add(a);
         // Der Audit-Eintrag nutzt den Namen; die Artikel-ID wird im Detailtext nachgetragen.
@@ -87,10 +91,23 @@ public class ArticleService
             db.StockMovements.Add(new StockMovement
             {
                 Article = a, Type = MovementType.Wareneingang, Quantity = input.InitialStock,
-                StockAfter = input.InitialStock, Note = "Anfangsbestand", Actor = actor
+                StockAfter = input.InitialStock, Note = "Anfangsbestand", Actor = actor, UnitCost = a.PurchasePrice
             });
         await db.SaveChangesAsync();
+        if (a.PurchasePrice is not null)
+        {
+            db.PurchasePriceHistory.Add(new PurchasePriceChange { ArticleId = a.Id, Price = a.PurchasePrice, Actor = actor });
+            await db.SaveChangesAsync();
+        }
         return Result<Article>.Success(a);
+    }
+
+    /// <summary>Einkaufspreis-Historie eines Artikels, neueste zuerst.</summary>
+    public async Task<List<PurchasePriceChange>> GetPurchaseHistoryAsync(int articleId)
+    {
+        await using var db = _factory.CreateDbContext();
+        return await db.PurchasePriceHistory.AsNoTracking().Where(h => h.ArticleId == articleId)
+            .OrderByDescending(h => h.ValidFrom).ThenByDescending(h => h.Id).ToListAsync();
     }
 
     public async Task<Result<Article>> UpdateAsync(int id, ArticleInput input, string actor)
@@ -102,6 +119,15 @@ public class ArticleService
         if (a is null) return Result<Article>.Fail("Artikel nicht gefunden.");
         if (!await db.Categories.AnyAsync(c => c.Id == input.CategoryId))
             return Result<Article>.Fail("Bitte eine gültige Kategorie wählen.");
+
+        var newCost = input.PurchasePrice is null ? (decimal?)null : Math.Round(input.PurchasePrice.Value, 2);
+        if (a.PurchasePrice != newCost)
+        {
+            Audit.Add(db, actor, "Einkaufspreis", a, amount: newCost,
+                details: $"{(a.PurchasePrice is null ? "–" : $"{a.PurchasePrice:0.00}")} → {(newCost is null ? "–" : $"{newCost:0.00}")}");
+            db.PurchasePriceHistory.Add(new PurchasePriceChange { ArticleId = a.Id, Price = newCost, Actor = actor });
+            a.PurchasePrice = newCost;
+        }
 
         if (a.Price != input.Price)
         {

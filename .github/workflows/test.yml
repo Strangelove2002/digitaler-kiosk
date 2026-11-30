@@ -1,0 +1,31 @@
+# Prüft jede Änderung, bevor sie übernommen wird: Build, kompletter Selbsttest, Linux-Paket mit Weboberfläche.
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Bauen
+        run: dotnet build DigitalerKiosk.sln -c Release
+
+      - name: Selbsttest
+        run: dotnet run --project src/Kiosk.Smoke -c Release --no-build
+
+      - name: Linux-Paket probehalber erstellen
+        run: |
+          dotnet publish src/Kiosk.Host -c Release -r linux-x64 --self-contained true -o publish-linux
+          for f in Kiosk.Host wwwroot/index.html wwwroot/app.js wwwroot/admin.js wwwroot/app.css; do
+            test -f "publish-linux/$f" || { echo "::error::$f fehlt im Paket"; exit 1; }
+          done

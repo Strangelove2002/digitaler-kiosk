@@ -5,7 +5,7 @@ using Kiosk.Data.Services;
 
 namespace Kiosk.Web;
 
-public record AdminArticleRequest(string? Name, int CategoryId, decimal Price, int MinStock, int InitialStock);
+public record AdminArticleRequest(string? Name, int CategoryId, decimal Price, int MinStock, int InitialStock, decimal? PurchasePrice);
 public record SaleRequest(decimal? SalePrice, bool Active, DateTime? Start, DateTime? End);
 public record ActiveRequest(bool Active);
 public record NameRequest(string? Name);
@@ -15,7 +15,9 @@ public record LockRequest(bool Locked);
 public record StatusRequest(OrderStatus Status);
 
 public record AdminArticleDto(int Id, string Name, int CategoryId, string CategoryName, decimal Price, decimal? SalePrice,
-    bool SaleActive, DateTime? SaleStart, DateTime? SaleEnd, bool OnSale, bool IsActive, int Stock, int MinStock, bool LowStock);
+    bool SaleActive, DateTime? SaleStart, DateTime? SaleEnd, bool OnSale, bool IsActive, int Stock, int MinStock, bool LowStock,
+    decimal? PurchasePrice);
+public record PurchasePriceDto(DateTime ValidFrom, decimal? Price, string Actor);
 public record MovementDto(int Id, DateTime CreatedAt, int ArticleId, string ArticleName, string Type, int Quantity,
     int StockAfter, string? Note, string Actor);
 public record CustomerDto(int Id, string Username, string DisplayName, bool IsLocked, bool MustChangePassword, DateTime CreatedAt);
@@ -45,7 +47,7 @@ internal static class AdminEndpoints
 
     private static AdminArticleDto ToDto(Article a, DateTime now) =>
         new(a.Id, a.Name, a.CategoryId, a.Category?.Name ?? "", a.Price, a.SalePrice, a.SaleActive,
-            U(a.SaleStart), U(a.SaleEnd), a.IsOnSale(now), a.IsActive, a.Stock, a.MinStock, a.IsLowStock);
+            U(a.SaleStart), U(a.SaleEnd), a.IsOnSale(now), a.IsActive, a.Stock, a.MinStock, a.IsLowStock, a.PurchasePrice);
 
     private static AdminOrderDto ToDto(Order o, decimal paid) =>
         new(o.Id, U(o.CreatedAt), o.Status.ToString(), o.User?.DisplayName ?? "", o.User?.Username ?? "",
@@ -66,13 +68,16 @@ internal static class AdminEndpoints
 
         g.MapPost("/articles", async (AdminArticleRequest r, ArticleService svc, HttpContext ctx) =>
         {
-            var res = await svc.CreateAsync(new ArticleInput(r.Name ?? "", r.CategoryId, r.Price, r.MinStock, r.InitialStock), Actor(ctx));
+            var res = await svc.CreateAsync(new ArticleInput(r.Name ?? "", r.CategoryId, r.Price, r.MinStock, r.InitialStock, r.PurchasePrice), Actor(ctx));
             return res.Ok ? Results.Ok(new { id = res.Value!.Id }) : Fail(res.Error);
         });
 
+        g.MapGet("/articles/{id:int}/purchase-history", async (int id, ArticleService svc) =>
+            Results.Ok((await svc.GetPurchaseHistoryAsync(id)).Select(h => new PurchasePriceDto(U(h.ValidFrom), h.Price, h.Actor)).ToList()));
+
         g.MapPut("/articles/{id:int}", async (int id, AdminArticleRequest r, ArticleService svc, HttpContext ctx) =>
         {
-            var res = await svc.UpdateAsync(id, new ArticleInput(r.Name ?? "", r.CategoryId, r.Price, r.MinStock), Actor(ctx));
+            var res = await svc.UpdateAsync(id, new ArticleInput(r.Name ?? "", r.CategoryId, r.Price, r.MinStock, 0, r.PurchasePrice), Actor(ctx));
             return res.Ok ? Results.Ok(new { id }) : Fail(res.Error);
         });
 

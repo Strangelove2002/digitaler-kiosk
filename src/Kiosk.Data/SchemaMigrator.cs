@@ -56,6 +56,26 @@ public static class SchemaMigrator
                 CREATE INDEX IF NOT EXISTS "IX_PaymentAllocations_AdjustmentId" ON "PaymentAllocations" ("AdjustmentId");
                 """);
         }),
+        (3, "Einkaufspreise, Gewinnauswertung und Favoriten", async (c, tx) =>
+        {
+            await AddColumnAsync(c, tx, "Articles", "PurchasePrice", "INTEGER NULL");
+            await AddColumnAsync(c, tx, "OrderItems", "UnitCost", "INTEGER NULL");
+            await AddColumnAsync(c, tx, "StockMovements", "UnitCost", "INTEGER NULL");
+            await ExecAsync(c, tx, """
+                CREATE TABLE IF NOT EXISTS "PurchasePriceHistory" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_PurchasePriceHistory" PRIMARY KEY AUTOINCREMENT,
+                    "ArticleId" INTEGER NOT NULL REFERENCES "Articles" ("Id") ON DELETE CASCADE,
+                    "Price" INTEGER NULL,
+                    "ValidFrom" TEXT NOT NULL,
+                    "Actor" TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_PurchasePriceHistory_ArticleId_ValidFrom" ON "PurchasePriceHistory" ("ArticleId", "ValidFrom");
+                CREATE TABLE IF NOT EXISTS "Favorites" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_Favorites" PRIMARY KEY AUTOINCREMENT,
+                    "UserId" INTEGER NOT NULL REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                    "ArticleId" INTEGER NOT NULL REFERENCES "Articles" ("Id") ON DELETE CASCADE);
+                CREATE UNIQUE INDEX IF NOT EXISTS "IX_Favorites_UserId_ArticleId" ON "Favorites" ("UserId", "ArticleId");
+                """);
+        }),
     };
 
     public static int LatestVersion => Steps[^1].Version;

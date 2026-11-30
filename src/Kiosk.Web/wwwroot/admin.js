@@ -5,7 +5,7 @@
 
 const ADMIN_VIEWS = [
   ['a-articles', 'Artikel'], ['a-stock', 'Lager'], ['a-customers', 'Kunden'],
-  ['a-orders', 'Bestellungen'], ['a-debts', 'Offene Zahlungen'], ['a-cash', 'Kassenbuch'], ['a-audit', 'Protokoll'], ['catalog', 'Shop'], ['settings', 'Einstellungen']
+  ['a-orders', 'Bestellungen'], ['a-debts', 'Offene Zahlungen'], ['a-cash', 'Kassenbuch'], ['a-report', 'Auswertung'], ['a-audit', 'Protokoll'], ['catalog', 'Shop'], ['settings', 'Einstellungen']
 ];
 
 // Buchungsarten: [Name im Server, Zahlenwert, Beschriftung]
@@ -47,6 +47,15 @@ const dayEndIso = (v) => (v ? new Date(v + 'T23:59:59').toISOString() : null);
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('de-DE') : '');
 const errText = (el, ex) => { if (!SILENT.has(ex.message)) el.textContent = ex.message; };
 
+// Aktueller Verkaufspreis (inkl. Angebot) und Marge gegenüber dem Einkaufspreis
+const sellPrice = (a) => (a.onSale ? a.salePrice : a.price);
+function marginInfo(price, cost) {
+  if (cost == null || !(price > 0)) return null;
+  const m = Math.round((price - cost) * 100) / 100;
+  return { margin: m, pct: Math.round((m / price) * 1000) / 10, negative: m < 0 };
+}
+const pctFmt = (v) => (v == null ? '—' : `${String(v).replace('.', ',')} %`);
+
 function field(label, input, hint) {
   return h('label', {}, label, input, hint && h('span', { class: 'hint' }, hint));
 }
@@ -80,6 +89,7 @@ async function adminShow(view) {
   if (view === 'a-audit') return aAudit();
   if (view === 'a-debts') { adm.debt.detail = null; return aDebts(); }
   if (view === 'a-cash') return aCash();
+  if (view === 'a-report') return aReport();
 }
 
 // =====================================================================
@@ -117,7 +127,7 @@ function renderArticleTable() {
   const list = adm.articles.filter((a) => !term ||
     a.name.toLocaleLowerCase('de').includes(term) || a.categoryName.toLocaleLowerCase('de').includes(term));
 
-  box.replaceChildren(table(['Artikel', 'Kategorie', 'Preis', 'Angebot', 'Bestand', 'Status', ''],
+  box.replaceChildren(table(['Artikel', 'Kategorie', 'Preis', 'Angebot', 'EK', 'Marge', 'Bestand', 'Status', ''],
     list.map((a) => h('tr', { class: a.isActive ? '' : 'inactive' },
       h('td', {}, h('strong', {}, a.name)),
       h('td', {}, a.categoryName),
@@ -125,6 +135,13 @@ function renderArticleTable() {
       h('td', {}, a.onSale
         ? h('span', { class: 'tag sale' }, eur.format(a.salePrice) + (a.saleEnd ? ` bis ${fmtDate(a.saleEnd)}` : ''))
         : a.saleActive ? h('span', { class: 'tag' }, 'außerhalb Zeitraum') : h('span', { class: 'muted' }, '—')),
+      h('td', { class: 'num' }, a.purchasePrice != null ? eur.format(a.purchasePrice) : h('span', { class: 'muted' }, '—')),
+      (() => {
+        const mi = marginInfo(sellPrice(a), a.purchasePrice);
+        if (!mi) return h('td', { class: 'num muted' }, '—');
+        return h('td', { class: 'num' + (mi.negative ? ' minus' : '') }, eur.format(mi.margin),
+          h('div', { class: 'small' + (mi.negative ? '' : ' muted') }, mi.negative ? '⚠ unter EK' : pctFmt(mi.pct)));
+      })(),
       h('td', { class: 'num' + (a.lowStock ? ' warn' : '') }, `${a.stock}`, h('span', { class: 'muted small' }, ` / min ${a.minStock}`)),
       h('td', {}, a.isActive ? h('span', { class: 'tag ok' }, 'aktiv') : h('span', { class: 'tag' }, 'inaktiv')),
       h('td', {}, h('div', { class: 'acts' },
@@ -149,6 +166,29 @@ function articleEditor(a) {
   const cat = selectBox(adm.categories.map((c) => [c.id, c.name]), a ? a.categoryId : adm.categories[0].id);
   const price = h('input', { type: 'text', inputmode: 'decimal', value: a ? moneyInput(a.price) : '', placeholder: 'z. B. 1,50', required: true });
   const min = h('input', { type: 'number', min: '0', step: '1', value: String(a ? a.minStock : 0) });
+  const cost = h('input', { type: 'text', inputmode: 'decimal', value: a ? moneyInput(a.purchasePrice) : '', placeholder: 'optional, z. B. 0,80' });
+  const costHint = h('span', { class: 'hint' });
+  const updateCostHint = () => {
+    const p = parseMoney(price.value), c = cost.value.trim() === '' ? null : parseMoney(cost.value);
+    const mi = c == null || Number.isNaN(c) ? null : marginInfo(p, c);
+    costHint.textContent = c == null ? 'Für die Gewinnauswertung. Änderungen werden mit Datum gespeichert.'
+      : !mi ? '' : `Marge zum Normalpreis: ${eur.format(mi.margin)} (${pctFmt(mi.pct)})` + (mi.negative ? ' ⚠ Verkauf unter Einkaufspreis' : '');
+    costHint.classList.toggle('minus', !!(mi && mi.negative));
+  };
+  cost.addEventListener('input', updateCostHint);
+  price.addEventListener('input', updateCostHint);
+  updateCostHint();
+  const history = h('div', {});
+  if (a) {
+    api(`/admin/articles/${a.id}/purchase-history`).then((list) => {
+      if (!list.length) return;
+      history.replaceChildren(h('details', { class: 'history' },
+        h('summary', {}, `Einkaufspreis-Historie (${list.length})`),
+        h('ul', { class: 'items' }, list.map((x) => h('li', {},
+          h('span', {}, `ab ${dt.format(new Date(x.validFrom))} · ${x.actor}`),
+          h('span', {}, x.price == null ? 'entfernt' : eur.format(x.price)))))));
+    }).catch(() => { /* Historie ist optional */ });
+  }
   const init = isNew ? h('input', { type: 'number', min: '0', step: '1', value: '0' }) : null;
   const err = h('p', { class: 'error', role: 'alert' });
 
@@ -158,9 +198,11 @@ function articleEditor(a) {
       e.preventDefault(); err.textContent = '';
       const p = parseMoney(price.value);
       if (!(p > 0)) { err.textContent = 'Bitte einen gültigen Preis eingeben, z. B. 1,50.'; return; }
+      const c = cost.value.trim() === '' ? null : parseMoney(cost.value);
+      if (c !== null && !(c >= 0)) { err.textContent = 'Bitte einen gültigen Einkaufspreis eingeben oder leer lassen.'; return; }
       const body = {
         name: name.value.trim(), categoryId: Number(cat.value), price: p,
-        minStock: parseWhole(min.value), initialStock: isNew ? parseWhole(init.value) : 0
+        minStock: parseWhole(min.value), initialStock: isNew ? parseWhole(init.value) : 0, purchasePrice: c
       };
       if (Number.isNaN(body.minStock) || Number.isNaN(body.initialStock)) { err.textContent = 'Bestände bitte als ganze Zahlen eingeben.'; return; }
       try {
@@ -173,9 +215,11 @@ function articleEditor(a) {
   },
     h('h3', {}, isNew ? 'Neuer Artikel' : `Artikel bearbeiten: ${a.name}`),
     h('div', { class: 'formgrid' },
-      field('Name', name), field('Kategorie', cat), field('Preis (€)', price),
+      field('Name', name), field('Kategorie', cat), field('Verkaufspreis (€)', price),
+      h('label', {}, 'Einkaufspreis (€)', cost, costHint),
       field('Mindestbestand', min, 'Ab diesem Bestand erscheint eine Warnung.'),
       isNew && field('Anfangsbestand', init, 'Wird als Wareneingang gebucht.')),
+    history,
     !isNew && h('p', { class: 'muted small' }, 'Den Bestand änderst du über „Buchen“ (Lager), damit jede Änderung protokolliert ist.'),
     err,
     h('div', { class: 'actions' },
@@ -218,9 +262,12 @@ function saleEditor(a) {
 
   const updatePreview = () => {
     const p = parseMoney(sp.value);
-    preview.textContent = p > 0 && p < a.price
+    const below = a.purchasePrice != null && p > 0 && p < a.purchasePrice;
+    preview.textContent = (p > 0 && p < a.price
       ? `Rabatt: −${Math.round((1 - p / a.price) * 100)} % (statt ${eur.format(a.price)})`
-      : `Normalpreis: ${eur.format(a.price)}. Der Angebotspreis muss darunter liegen.`;
+      : `Normalpreis: ${eur.format(a.price)}. Der Angebotspreis muss darunter liegen.`)
+      + (below ? ` ⚠ Liegt ${eur.format(a.purchasePrice - p)} unter dem Einkaufspreis (${eur.format(a.purchasePrice)}): Verlust je Stück.` : '');
+    preview.classList.toggle('minus', below);
   };
   sp.addEventListener('input', updatePreview);
   updatePreview();
@@ -873,4 +920,195 @@ async function aCash() {
         h('td', { class: 'num' }, eur.format(e.amount)),
         h('td', {}, e.note || '', e.isReversed && e.reversalReason ? h('div', { class: 'muted small' }, `Storno: ${e.reversalReason}`) : null),
         h('td', {}, e.recordedBy))))));
+}
+
+// =====================================================================
+// Auswertung: Gewinn und Verlust
+// =====================================================================
+const SVGNS = 'http://www.w3.org/2000/svg';
+function sv(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null) el.setAttribute(k, String(v));
+  for (const c of kids.flat()) {
+    if (c == null || c === false) continue;
+    el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+const eurShort = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', notation: 'compact', maximumFractionDigits: 1 });
+
+// Ein gemeinsamer Tooltip für alle Diagramme
+function chartTip() {
+  let t = $('ctip');
+  if (!t) { t = h('div', { id: 'ctip', role: 'status' }); document.body.append(t); }
+  return t;
+}
+function showTip(e, text) { const t = chartTip(); t.textContent = text; t.style.display = 'block'; moveTip(e); }
+function moveTip(e) {
+  const t = chartTip();
+  const x = Math.min(e.clientX + 14, window.innerWidth - t.offsetWidth - 8);
+  t.style.left = `${Math.max(8, x)}px`;
+  t.style.top = `${e.clientY + 14}px`;
+}
+function hideTip() { const t = $('ctip'); if (t) t.style.display = 'none'; }
+
+function niceMax(v) {
+  if (!(v > 0)) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  const n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+}
+
+// Verlauf: Umsatz und Rohgewinn je Tag/Woche/Monat (gleiche Einheit, eine Achse)
+function timelineChart(buckets) {
+  const W = 760, H = 260, L = 64, R = 12, T = 14, B = 34;
+  // Achse in glatten Schritten (z. B. 10 €), Null immer auf einer Linie
+  const maxV = Math.max(0, ...buckets.map((b) => Math.max(b.revenue, b.grossProfit)));
+  const minV = Math.min(0, ...buckets.map((b) => b.grossProfit));
+  const step = niceMax((maxV - minV) / 4 || 1);
+  const top = Math.max(step, Math.ceil(maxV / step) * step);
+  const bottom = Math.floor(minV / step) * step;
+  const y = (v) => T + ((top - v) / (top - bottom)) * (H - T - B);
+  const n = Math.max(buckets.length, 1), slot = (W - L - R) / n;
+  const bw = Math.max(2, Math.min(18, (slot - 6) / 2));
+  const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': 'Umsatz und Rohgewinn im Verlauf' });
+  for (let v = bottom; v <= top + step / 2; v += step) {
+    const yy = y(v);
+    svg.append(sv('line', { x1: L, x2: W - R, y1: yy, y2: yy, class: 'grid' }),
+      sv('text', { x: L - 8, y: yy + 4, class: 'tick', 'text-anchor': 'end' }, eurShort.format(v)));
+  }
+  svg.append(sv('line', { x1: L, x2: W - R, y1: y(0), y2: y(0), class: 'axis' }));
+  const every = Math.ceil(n / 12);
+  const bar = (v, x, cls) => {
+    const y0 = y(0), y1 = y(v);
+    return sv('rect', { x, y: Math.min(y0, y1), width: bw, height: v === 0 ? 0 : Math.max(1, Math.abs(y1 - y0)), rx: 2, class: cls });
+  };
+  buckets.forEach((b, i) => {
+    const x0 = L + i * slot + (slot - (2 * bw + 2)) / 2;
+    svg.append(bar(b.revenue, x0, 's1'), bar(b.grossProfit, x0 + bw + 2, b.grossProfit < 0 ? 's2 negbar' : 's2'));
+    if (i % every === 0) svg.append(sv('text', { x: L + i * slot + slot / 2, y: H - B + 18, class: 'tick', 'text-anchor': 'middle' }, b.label));
+    const hit = sv('rect', { x: L + i * slot, y: T, width: slot, height: H - T - B, class: 'hit' });
+    const text = `${b.label}\nUmsatz: ${eur.format(b.revenue)}\nRohgewinn: ${eur.format(b.grossProfit)}\nBestellungen: ${b.orders}`;
+    hit.addEventListener('mouseenter', (e) => showTip(e, text));
+    hit.addEventListener('mousemove', moveTip);
+    hit.addEventListener('mouseleave', hideTip);
+    svg.append(hit);
+  });
+  return h('div', { class: 'chartwrap' },
+    h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'sw s1' }), 'Umsatz'), h('span', {}, h('i', { class: 'sw s2' }), 'Rohgewinn')),
+    svg);
+}
+
+// Top/Flop: Rohgewinn je Artikel als liegende Balken, Wert direkt daneben
+function hbarChart(rows, label) {
+  if (!rows.length) return h('p', { class: 'muted' }, 'Keine Verkäufe im Zeitraum.');
+  const W = 420, rowH = 30, L = 132, R = 76, H = rows.length * rowH + 6;
+  const maxAbs = Math.max(0.01, ...rows.map((r) => Math.abs(r.grossProfit)));
+  const hasNeg = rows.some((r) => r.grossProfit < 0), hasPos = rows.some((r) => r.grossProfit > 0);
+  const span = W - L - R;
+  const zero = hasNeg && hasPos ? L + span / 2 : hasNeg ? L + span : L;
+  const scale = (hasNeg && hasPos ? span / 2 : span) / maxAbs;
+  const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': label });
+  svg.append(sv('line', { x1: zero, x2: zero, y1: 0, y2: H, class: 'axis' }));
+  rows.forEach((r, i) => {
+    const yy = 4 + i * rowH, v = r.grossProfit, w = Math.max(v === 0 ? 0 : 2, Math.abs(v) * scale);
+    const x = v < 0 ? zero - w : zero;
+    const name = r.name.length > 18 ? r.name.slice(0, 17) + '…' : r.name;
+    svg.append(
+      sv('text', { x: L - 8, y: yy + 17, class: 'tick name', 'text-anchor': 'end' }, name),
+      sv('rect', { x, y: yy + 5, width: w, height: 16, rx: 3, class: v < 0 ? 'negbar' : 's2' }),
+      sv('text', { x: v < 0 ? x - 6 : x + w + 6, y: yy + 17, class: 'tick val', 'text-anchor': v < 0 ? 'end' : 'start' }, eur.format(v)));
+    const hit = sv('rect', { x: 0, y: yy, width: W, height: rowH, class: 'hit' });
+    const text = `${r.name}\nRohgewinn: ${eur.format(v)}\nUmsatz: ${eur.format(r.revenue)} · ${r.quantity} Stück\nMarge: ${pctFmt(r.marginPercent)}`;
+    hit.addEventListener('mouseenter', (e) => showTip(e, text));
+    hit.addEventListener('mousemove', moveTip);
+    hit.addEventListener('mouseleave', hideTip);
+    svg.append(hit);
+  });
+  return h('div', { class: 'chartwrap' }, svg);
+}
+
+function reportRange(kind) {
+  const d = new Date(), today = localDate(d.toISOString());
+  if (kind === 'today') return { from: today, to: today };
+  if (kind === 'week') { const m = new Date(d); m.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return { from: localDate(m.toISOString()), to: today }; }
+  if (kind === '30d') { const m = new Date(d); m.setDate(d.getDate() - 29); return { from: localDate(m.toISOString()), to: today }; }
+  if (kind === 'year') return { from: `${d.getFullYear()}-01-01`, to: today };
+  return { from: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-01`, to: today };
+}
+
+async function aReport() {
+  adm.report = adm.report || { ...reportRange('month'), preset: 'month', gran: 'auto' };
+  const f = adm.report;
+  const q = new URLSearchParams({ from: dayStartIso(f.from), to: dayEndIso(f.to), granularity: f.gran });
+  let r;
+  try { r = await api('/admin/reports/profit?' + q); } catch (e) { return report(e); }
+
+  const from = h('input', { type: 'date', value: f.from });
+  const to = h('input', { type: 'date', value: f.to });
+  const gran = selectBox([['auto', 'Automatisch'], ['day', 'Tage'], ['week', 'Wochen'], ['month', 'Monate']], f.gran);
+  const preset = (k, label) => h('button', {
+    class: 'chip' + (f.preset === k ? ' active' : ''), type: 'button',
+    onclick: () => { adm.report = { ...reportRange(k), preset: k, gran: f.gran }; aReport(); }
+  }, label);
+  const kpi = (label, value, cls, sub) => h('div', { class: 'panel kpi' }, h('span', { class: 'muted small' }, label),
+    h('strong', { class: cls || '' }, value), sub && h('span', { class: 'muted small' }, sub));
+  const signCls = (v) => (v < 0 ? 'minus' : '');
+
+  const sold = r.articles.filter((a) => a.quantity > 0);
+  const top = [...sold].sort((a, b) => b.grossProfit - a.grossProfit).slice(0, 5);
+  const flop = [...sold].sort((a, b) => a.grossProfit - b.grossProfit).slice(0, 5);
+
+  $('main').replaceChildren(h('div', { class: 'stack' },
+    h('div', { class: 'headrow' }, h('h2', {}, 'Auswertung'),
+      h('a', { class: 'btn noprint', href: '/api/admin/export/profit.csv?' + q, download: '' }, '⬇ CSV (Excel)'),
+      h('button', { class: 'btn noprint', type: 'button', onclick: () => window.print() }, '🖨 Drucken')),
+    h('div', { class: 'chips noprint' }, preset('today', 'Heute'), preset('week', 'Diese Woche'), preset('month', 'Dieser Monat'),
+      preset('30d', 'Letzte 30 Tage'), preset('year', 'Dieses Jahr')),
+    h('form', {
+      class: 'panel noprint',
+      onsubmit: (e) => { e.preventDefault(); adm.report = { from: from.value, to: to.value, gran: gran.value, preset: '' }; aReport(); }
+    }, h('div', { class: 'formgrid' }, field('Von', from), field('Bis', to), field('Verlauf in', gran)),
+      h('button', { class: 'btn primary', type: 'submit' }, 'Anzeigen')),
+    r.notes.map((n) => h('div', { class: 'alert' }, h('strong', {}, '⚠ '), n)),
+    h('div', { class: 'kpis' },
+      kpi('Umsatz', eur.format(r.revenue), '', `${r.orders} Bestellungen · ${r.itemsSold} Stück`),
+      kpi('Wareneinsatz', eur.format(r.cost)),
+      kpi('Rohgewinn', eur.format(r.grossProfit), signCls(r.grossProfit), `Marge ${pctFmt(r.marginPercent)}`),
+      kpi('Rabatte durch Angebote', eur.format(r.discountGiven)),
+      kpi('Verlust unter Einkaufspreis', eur.format(r.lossBelowCost), r.lossBelowCost > 0 ? 'minus' : ''),
+      kpi('Abschreibungen', eur.format(r.writeOff), r.writeOff > 0 ? 'minus' : '', 'Schwund, Eigenverbrauch, Inventur'),
+      kpi('Ergebnis', eur.format(r.netResult), signCls(r.netResult), 'Rohgewinn − Abschreibungen')),
+    h('section', { class: 'panel' }, h('h3', {}, 'Verlauf'),
+      r.buckets.length ? timelineChart(r.buckets) : h('p', { class: 'muted' }, 'Keine Daten.'),
+      h('details', {}, h('summary', {}, 'Als Tabelle'),
+        table(['Zeitraum', 'Umsatz', 'Wareneinsatz', 'Rohgewinn', 'Bestellungen'],
+          r.buckets.map((b) => h('tr', {}, h('td', {}, b.label), h('td', { class: 'num' }, eur.format(b.revenue)),
+            h('td', { class: 'num' }, eur.format(b.cost)), h('td', { class: 'num ' + signCls(b.grossProfit) }, eur.format(b.grossProfit)),
+            h('td', { class: 'num' }, b.orders)))))),
+    h('div', { class: 'cols2' },
+      h('section', { class: 'panel' }, h('h3', {}, '🏆 Top 5 nach Rohgewinn'), hbarChart(top, 'Top 5 Artikel nach Rohgewinn')),
+      h('section', { class: 'panel' }, h('h3', {}, '📉 Flop 5 nach Rohgewinn'), hbarChart(flop, 'Flop 5 Artikel nach Rohgewinn'))),
+    h('section', {}, h('h3', {}, 'Verkäufe je Artikel'),
+      table(['Artikel', 'Stück', 'Umsatz', 'Wareneinsatz', 'Rohgewinn', 'Marge', 'Rabatte', 'Unter EK', 'Abschreibung'],
+        r.articles.map((a) => h('tr', {},
+          h('td', {}, h('strong', {}, a.name), h('div', { class: 'muted small' }, a.category),
+            a.quantityWithoutCost > 0 && h('span', { class: 'tag warn' }, `${a.quantityWithoutCost} ohne EK`)),
+          h('td', { class: 'num' }, a.quantity),
+          h('td', { class: 'num' }, eur.format(a.revenue)),
+          h('td', { class: 'num' }, eur.format(a.cost)),
+          h('td', { class: 'num ' + signCls(a.grossProfit) }, eur.format(a.grossProfit)),
+          h('td', { class: 'num' }, pctFmt(a.marginPercent)),
+          h('td', { class: 'num' }, eur.format(a.discountGiven)),
+          h('td', { class: 'num' + (a.lossBelowCost > 0 ? ' minus' : '') }, eur.format(a.lossBelowCost)),
+          h('td', { class: 'num' + (a.writeOff > 0 ? ' minus' : '') }, a.writeOffQuantity ? `${eur.format(a.writeOff)} (${a.writeOffQuantity} St.)` : '—'))))),
+    h('section', {}, h('h3', {}, 'Kalkulation (aktuelle Preise)'),
+      table(['Artikel', 'Verkaufspreis', 'Einkaufspreis', 'Marge', 'Marge %'],
+        r.calculation.map((c) => h('tr', { class: c.negativeMargin ? 'negrow' : '' },
+          h('td', {}, h('strong', {}, c.name), c.onSale && h('span', { class: 'tag sale' }, 'Angebot'),
+            c.negativeMargin && h('span', { class: 'tag sale' }, '⚠ unter EK')),
+          h('td', { class: 'num' }, eur.format(c.currentPrice)),
+          h('td', { class: 'num' }, c.purchasePrice != null ? eur.format(c.purchasePrice) : h('span', { class: 'muted' }, 'fehlt')),
+          h('td', { class: 'num ' + (c.margin < 0 ? 'minus' : '') }, c.margin != null ? eur.format(c.margin) : '—'),
+          h('td', { class: 'num' }, pctFmt(c.marginPercent))))))));
 }

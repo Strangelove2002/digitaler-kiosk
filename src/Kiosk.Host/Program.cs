@@ -55,17 +55,17 @@ if (demo && (await articles.ListAsync()).Count == 0)
 {
     var cats = await articles.GetCategoriesAsync();
     int Cat(string name) => cats.FirstOrDefault(c => c.Name == name)?.Id ?? cats[0].Id;
-    async Task Add(string name, string cat, decimal price, int qty, int min, decimal? sale = null)
+    async Task Add(string name, string cat, decimal price, int qty, int min, decimal cost, decimal? sale = null)
     {
-        var r = await articles.CreateAsync(new ArticleInput(name, Cat(cat), price, min, qty), "System");
+        var r = await articles.CreateAsync(new ArticleInput(name, Cat(cat), price, min, qty, cost), "System");
         if (r.Ok && sale is not null) await articles.SetSaleAsync(r.Value!.Id, sale, true, null, null, "System");
     }
-    await Add("Schokoriegel", "Süßigkeiten", 1.20m, 24, 5, 0.90m);
-    await Add("Gummibärchen", "Süßigkeiten", 1.50m, 12, 4);
-    await Add("Cola 0,5 l", "Getränke", 1.80m, 18, 6);
-    await Add("Mineralwasser 0,5 l", "Getränke", 1.00m, 30, 8);
-    await Add("Chips Paprika", "Snacks", 2.20m, 3, 4, 1.70m);
-    await Add("Salzstangen", "Snacks", 1.30m, 0, 3);
+    await Add("Schokoriegel", "Süßigkeiten", 1.20m, 24, 5, 0.65m, 0.90m);
+    await Add("Gummibärchen", "Süßigkeiten", 1.50m, 12, 4, 0.85m);
+    await Add("Cola 0,5 l", "Getränke", 1.80m, 18, 6, 0.95m);
+    await Add("Mineralwasser 0,5 l", "Getränke", 1.00m, 30, 8, 0.35m);
+    await Add("Chips Paprika", "Snacks", 2.20m, 3, 4, 1.80m, 1.70m);   // Angebot unter Einkaufspreis (Beispiel)
+    await Add("Salzstangen", "Snacks", 1.30m, 0, 3, 0.60m);
     Console.WriteLine("Demo-Artikel angelegt.");
     newCustomer ??= "kunde";
 }
@@ -91,7 +91,8 @@ if (newCustomer is not null)
 }
 
 await using var host = new KioskWebHost(articles, orders, users, stock, new AuditService(factory),
-    new AvatarStore(Path.Combine(Path.GetDirectoryName(dbPath)!, "avatars")), new DebtService(factory));
+    new AvatarStore(Path.Combine(Path.GetDirectoryName(dbPath)!, "avatars")), new DebtService(factory),
+    new ReportService(factory), new FavoriteService(factory));
 var started = await host.StartAsync(settings);
 if (!started.Ok)
 {

@@ -27,7 +27,7 @@ internal static class Csv
         decimal d => d.ToString("0.00", De),
         int i => i.ToString(CultureInfo.InvariantCulture),
         bool b => b ? "ja" : "nein",
-        DateTime t => DateTime.SpecifyKind(t, DateTimeKind.Utc).ToLocalTime().ToString("dd.MM.yyyy HH:mm", De),
+        DateTime t => Kiosk.Core.KioskTime.ToLocal(t).ToString("dd.MM.yyyy HH:mm", De),
         _ => Text(v.ToString() ?? "")
     };
 
