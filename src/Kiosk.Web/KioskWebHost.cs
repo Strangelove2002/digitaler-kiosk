@@ -142,8 +142,33 @@ public sealed class KioskWebHost : IAsyncDisposable
             await next();
         });
 
-        app.UseDefaultFiles();
-        app.UseStaticFiles();
+        // Startseite mit Versionsnummer an den Skripten ausliefern, damit Browser und Cloudflare
+        // nach einem Update sofort die neuen Dateien laden (kein altes app.js aus dem Cache).
+        var rootDir = app.Environment.WebRootPath;
+        app.Use(async (ctx, next) =>
+        {
+            var p = ctx.Request.Path.Value;
+            if (HttpMethods.IsGet(ctx.Request.Method) && (p == "/" || p == "/index.html") && rootDir is not null)
+            {
+                var file = Path.Combine(rootDir, "index.html");
+                if (File.Exists(file))
+                {
+                    var v = Uri.EscapeDataString(VersionInfo.Current);
+                    var html = (await File.ReadAllTextAsync(file))
+                        .Replace(".js\"", $".js?v={v}\"").Replace(".css\"", $".css?v={v}\"");
+                    ctx.Response.ContentType = "text/html; charset=utf-8";
+                    ctx.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
+                    await ctx.Response.WriteAsync(html);
+                    return;
+                }
+            }
+            await next();
+        });
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            // Skripte/Styles immer beim Server nachfragen (ETag), damit nie eine alte Fassung hängen bleibt
+            OnPrepareResponse = c => c.Context.Response.Headers["Cache-Control"] = "no-cache"
+        });
         app.UseAuthentication();
         app.UseAuthorization();
         app.Use(async (ctx, next) => await ApiEndpoints.MustChangeGate(ctx, next));
