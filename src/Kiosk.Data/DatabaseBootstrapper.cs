@@ -33,7 +33,17 @@ public static class DatabaseBootstrapper
         // Bestehende Datenbanken auf den aktuellen Stand bringen (mit Sicherung vorher).
         await SchemaMigrator.MigrateAsync(db, created, log);
 
-        if (await db.Users.AnyAsync(u => u.Role == UserRole.Admin)) return null;
+        if (await db.Users.AnyAsync(u => u.Role == UserRole.Admin))
+        {
+            // Sicherheitsnetz: Es gibt immer genau einen Inhaber (das älteste Admin-Konto)
+            if (!await db.Users.AnyAsync(u => u.IsOwner))
+            {
+                var first = await db.Users.Where(u => u.Role == UserRole.Admin).OrderBy(u => u.Id).FirstAsync();
+                first.IsOwner = true;
+                await db.SaveChangesAsync();
+            }
+            return null;
+        }
 
         var initial = PasswordService.GeneratePassword();
         db.Users.Add(new User
@@ -41,6 +51,7 @@ public static class DatabaseBootstrapper
             Username = "admin",
             DisplayName = "Administrator",
             Role = UserRole.Admin,
+            IsOwner = true,
             PasswordHash = passwords.Hash(initial),
             MustChangePassword = true
         });

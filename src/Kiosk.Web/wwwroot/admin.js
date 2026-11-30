@@ -4,7 +4,7 @@
 // Nutzt die Hilfsfunktionen aus app.js (h, $, api, toast, report, eur, dt, debounce, STATUS, SILENT).
 
 const ADMIN_VIEWS = [
-  ['a-articles', 'Artikel'], ['a-stock', 'Lager'], ['a-customers', 'Kunden'],
+  ['a-articles', 'Artikel'], ['a-stock', 'Lager'], ['a-suppliers', 'Lieferanten'], ['a-customers', 'Benutzer'],
   ['a-orders', 'Bestellungen'], ['a-debts', 'Offene Zahlungen'], ['a-cash', 'Kassenbuch'], ['a-report', 'Auswertung'], ['a-audit', 'Protokoll'], ['catalog', 'Shop'], ['settings', 'Einstellungen']
 ];
 
@@ -90,6 +90,7 @@ async function adminShow(view) {
   if (view === 'a-debts') { adm.debt.detail = null; return aDebts(); }
   if (view === 'a-cash') return aCash();
   if (view === 'a-report') return aReport();
+  if (view === 'a-suppliers') return aSuppliers();
 }
 
 // =====================================================================
@@ -97,7 +98,8 @@ async function adminShow(view) {
 // =====================================================================
 async function aArticles() {
   try {
-    [adm.articles, adm.categories] = await Promise.all([api('/admin/articles'), api('/categories')]);
+    [adm.articles, adm.categories, adm.suppliers] = await Promise.all([
+      api('/admin/articles'), api('/categories'), api('/admin/suppliers').catch(() => [])]);
   } catch (e) { return report(e); }
   state.categories = adm.categories;
 
@@ -129,7 +131,8 @@ function renderArticleTable() {
 
   box.replaceChildren(table(['Artikel', 'Kategorie', 'Preis', 'Angebot', 'EK', 'Marge', 'Bestand', 'Status', ''],
     list.map((a) => h('tr', { class: a.isActive ? '' : 'inactive' },
-      h('td', {}, h('strong', {}, a.name)),
+      h('td', {}, h('strong', {}, a.name),
+        a.supplierId != null && h('div', { class: 'muted small' }, '🚚 ' + supplierName(a.supplierId))),
       h('td', {}, a.categoryName),
       h('td', { class: 'num' }, eur.format(a.price)),
       h('td', {}, a.onSale
@@ -149,6 +152,11 @@ function renderArticleTable() {
         h('button', { class: 'btn small', type: 'button', onclick: () => saleEditor(a) }, 'Angebot'),
         h('button', { class: 'btn small', type: 'button', onclick: () => { adm.stockArticle = String(a.id); show('a-stock'); } }, 'Buchen'),
         h('button', { class: 'btn small', type: 'button', onclick: () => toggleActive(a) }, a.isActive ? 'Deaktivieren' : 'Aktivieren')))))));
+}
+
+function supplierName(id) {
+  const s = (adm.suppliers || []).find((x) => x.userId === id);
+  return s ? s.displayName : 'Lieferant';
 }
 
 function showEditor(node, focusEl) {
@@ -178,6 +186,8 @@ function articleEditor(a) {
   cost.addEventListener('input', updateCostHint);
   price.addEventListener('input', updateCostHint);
   updateCostHint();
+  const supplier = selectBox([['', '– kein Lieferant –'], ...(adm.suppliers || []).map((x) => [x.userId, x.displayName])],
+    a && a.supplierId != null ? a.supplierId : '');
   const history = h('div', {});
   if (a) {
     api(`/admin/articles/${a.id}/purchase-history`).then((list) => {
@@ -202,7 +212,8 @@ function articleEditor(a) {
       if (c !== null && !(c >= 0)) { err.textContent = 'Bitte einen gültigen Einkaufspreis eingeben oder leer lassen.'; return; }
       const body = {
         name: name.value.trim(), categoryId: Number(cat.value), price: p,
-        minStock: parseWhole(min.value), initialStock: isNew ? parseWhole(init.value) : 0, purchasePrice: c
+        minStock: parseWhole(min.value), initialStock: isNew ? parseWhole(init.value) : 0, purchasePrice: c,
+        supplierId: supplier.value === '' ? null : Number(supplier.value)
       };
       if (Number.isNaN(body.minStock) || Number.isNaN(body.initialStock)) { err.textContent = 'Bestände bitte als ganze Zahlen eingeben.'; return; }
       try {
@@ -217,6 +228,7 @@ function articleEditor(a) {
     h('div', { class: 'formgrid' },
       field('Name', name), field('Kategorie', cat), field('Verkaufspreis (€)', price),
       h('label', {}, 'Einkaufspreis (€)', cost, costHint),
+      field('Lieferant', supplier, 'Lieferanten können für ihre Artikel Preise und Lieferungen melden.'),
       field('Mindestbestand', min, 'Ab diesem Bestand erscheint eine Warnung.'),
       isNew && field('Anfangsbestand', init, 'Wird als Wareneingang gebucht.')),
     history,
@@ -421,21 +433,57 @@ async function aCustomers() {
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'submit' }, 'Kunde anlegen')));
 
   $('main').replaceChildren(
-    h('div', { class: 'headrow' }, h('h2', {}, 'Kunden')),
+    h('div', { class: 'headrow' }, h('h2', {}, 'Benutzer')),
     h('div', { id: 'cresult' }),
     form,
-    table(['Benutzer', 'Name', 'Status', 'Angelegt', ''],
-      list.map((u) => h('tr', { class: u.isLocked ? 'inactive' : '' },
-        h('td', {}, h('strong', {}, u.username)),
-        h('td', {}, u.displayName),
-        h('td', {}, u.isLocked ? h('span', { class: 'tag sale' }, 'gesperrt') : h('span', { class: 'tag ok' }, 'aktiv'),
-          u.mustChangePassword && h('span', { class: 'tag' }, 'Startpasswort')),
-        h('td', { class: 'nowrap' }, fmtDate(u.createdAt)),
-        h('td', {}, h('div', { class: 'acts' },
-          h('button', { class: 'btn small', type: 'button', onclick: () => toggleLock(u) }, u.isLocked ? 'Freigeben' : 'Sperren'),
-          h('button', { class: 'btn small', type: 'button', onclick: () => resetPassword(u) }, 'Passwort zurücksetzen'),
-          h('button', { class: 'btn small', type: 'button', onclick: () => openDebtsFor(u.id) }, 'Offene Zahlungen')))))));
+    h('p', { class: 'muted small' }, state.me.isOwner
+      ? 'Als Inhaber kannst du Admin-Rechte geben und entziehen. Dein Konto kann niemand sperren oder herabstufen.'
+      : 'Admin-Rechte geben darf jeder Admin, entziehen kann sie nur der Inhaber. Andere Admins verwaltet nur der Inhaber.'),
+    table(['Benutzer', 'Name', 'Rollen', 'Status', 'Angelegt', ''],
+      list.map((u) => {
+        const me = state.me, self = u.id === me.id, isAdmin = u.role === 'Admin';
+        // Die gleichen Regeln prüft der Server noch einmal
+        const canManage = self || (!u.isOwner && (!isAdmin || me.isOwner));
+        const btn = (label, fn, cls) => h('button', { class: 'btn small' + (cls ? ' ' + cls : ''), type: 'button', onclick: fn }, label);
+        return h('tr', { class: u.isLocked ? 'inactive' : '' },
+          h('td', {}, h('strong', {}, u.username), self && h('span', { class: 'muted small' }, ' (du)')),
+          h('td', {}, u.displayName),
+          h('td', {}, u.isOwner && h('span', { class: 'tag owner' }, '👑 Inhaber'),
+            isAdmin && !u.isOwner && h('span', { class: 'tag admin' }, 'Admin'),
+            u.isSupplier && h('span', { class: 'tag supplier' }, '🚚 Lieferant'),
+            !isAdmin && h('span', { class: 'tag' }, 'Kunde')),
+          h('td', {}, u.isLocked ? h('span', { class: 'tag sale' }, 'gesperrt') : h('span', { class: 'tag ok' }, 'aktiv'),
+            u.mustChangePassword && h('span', { class: 'tag' }, 'Startpasswort')),
+          h('td', { class: 'nowrap' }, fmtDate(u.createdAt)),
+          h('td', {}, h('div', { class: 'acts' },
+            !isAdmin && !u.isLocked && btn('Admin-Rechte geben', () => setAdmin(u, true)),
+            isAdmin && !u.isOwner && me.isOwner && btn('Admin-Rechte entziehen', () => setAdmin(u, false)),
+            btn(u.isSupplier ? 'Kein Lieferant mehr' : 'Als Lieferant freischalten', () => setSupplier(u, !u.isSupplier)),
+            canManage && !self && !u.isOwner && btn(u.isLocked ? 'Freigeben' : 'Sperren', () => toggleLock(u)),
+            canManage && btn('Passwort zurücksetzen', () => resetPassword(u)),
+            btn('Offene Zahlungen', () => openDebtsFor(u.id)))));
+      })));
   user.focus();
+}
+
+async function setAdmin(u, on) {
+  const q = on
+    ? `„${u.username}“ Admin-Rechte geben? Admins können Artikel, Lager, Benutzer und Zahlungen verwalten.`
+    : `„${u.username}“ die Admin-Rechte entziehen? Das Konto wird danach ein normales Kundenkonto.`;
+  if (!window.confirm(q)) return;
+  try {
+    await api(`/admin/customers/${u.id}/admin`, 'POST', { value: on });
+    toast(on ? `${u.username} ist jetzt Admin (nach erneutem Anmelden).` : `${u.username} ist kein Admin mehr.`);
+    await aCustomers();
+  } catch (e) { report(e); }
+}
+
+async function setSupplier(u, on) {
+  try {
+    await api(`/admin/customers/${u.id}/supplier`, 'POST', { value: on });
+    toast(on ? `${u.username} ist jetzt Lieferant.` : `${u.username} ist kein Lieferant mehr.`);
+    await aCustomers();
+  } catch (e) { report(e); }
 }
 
 async function openDebtsFor(userId) {
@@ -1111,4 +1159,200 @@ async function aReport() {
           h('td', { class: 'num' }, c.purchasePrice != null ? eur.format(c.purchasePrice) : h('span', { class: 'muted' }, 'fehlt')),
           h('td', { class: 'num ' + (c.margin < 0 ? 'minus' : '') }, c.margin != null ? eur.format(c.margin) : '—'),
           h('td', { class: 'num' }, pctFmt(c.marginPercent))))))));
+}
+
+// =====================================================================
+// Lieferanten: Meldungen genehmigen, Abrechnung
+// =====================================================================
+const REQ_TYPE = { NewArticle: '🆕 Neuer Artikel', PriceChange: '💶 Preisänderung', Delivery: '📦 Lieferung' };
+const REQ_STATUS = {
+  Pending: ['offen', 'warn'], Approved: ['genehmigt', 'ok'], Rejected: ['abgelehnt', 'sale'], Withdrawn: ['zurückgezogen', '']
+};
+const reqStatusTag = (s) => { const [t, c] = REQ_STATUS[s] || [s, '']; return h('span', { class: 'tag ' + c }, t); };
+adm.supTab = 'requests';
+
+async function refreshPendingBadge() {
+  if (!state.me || state.me.role !== 'Admin') return;
+  try {
+    const { count } = await api('/admin/suppliers/pending-count');
+    const b = $('nav-a-suppliers');
+    if (b) b.replaceChildren('Lieferanten', count > 0 ? h('span', { class: 'navcount', title: `${count} offene Meldungen` }, String(count)) : '');
+  } catch { /* nur Hinweis */ }
+}
+
+async function aSuppliers() {
+  let requests, payables, suppliers;
+  try {
+    [requests, payables, suppliers, adm.categories, adm.articles] = await Promise.all([
+      api('/admin/suppliers/requests'), api('/admin/suppliers/payables'), api('/admin/suppliers'),
+      api('/categories'), api('/admin/articles')]);
+  } catch (e) { return report(e); }
+  adm.suppliers = suppliers;
+  refreshPendingBadge();
+
+  const pending = requests.filter((r) => r.status === 'Pending');
+  const done = requests.filter((r) => r.status !== 'Pending');
+  const openSum = payables.filter((p) => !p.isPaid).reduce((t, p) => t + p.amount, 0);
+  const tab = (k, label) => h('button', {
+    class: 'chip' + (adm.supTab === k ? ' active' : ''), type: 'button', onclick: () => { adm.supTab = k; aSuppliers(); }
+  }, label);
+
+  let body;
+  if (adm.supTab === 'payables') body = supplierPayables(payables, suppliers);
+  else if (adm.supTab === 'list') body = supplierList(suppliers);
+  else body = h('div', { class: 'stack' },
+    pending.length ? pending.map(requestCard) : h('p', { class: 'muted' }, 'Keine offenen Meldungen. 🎉'),
+    done.length > 0 && h('details', { class: 'panel' }, h('summary', {}, `Erledigte Meldungen (${done.length})`),
+      table(['Datum', 'Lieferant', 'Meldung', 'Status', 'Entscheidung'],
+        done.map((r) => h('tr', {},
+          h('td', { class: 'nowrap' }, fmtDate(r.createdAt)),
+          h('td', {}, r.supplierName),
+          h('td', {}, REQ_TYPE[r.type] || r.type, ' · ', requestSummary(r)),
+          h('td', {}, reqStatusTag(r.status)),
+          h('td', {}, r.decisionNote || '', r.decidedBy && h('div', { class: 'muted small' }, `${r.decidedBy}, ${fmtDate(r.decidedAt)}`)))))));
+
+  $('main').replaceChildren(h('div', { class: 'stack' },
+    h('div', { class: 'headrow' }, h('h2', {}, 'Lieferanten')),
+    h('div', { class: 'chips' },
+      tab('requests', `Meldungen${pending.length ? ` (${pending.length})` : ''}`),
+      tab('payables', `Abrechnung${openSum > 0 ? ` · offen ${eur.format(openSum)}` : ''}`),
+      tab('list', `Lieferanten (${suppliers.length})`)),
+    h('div', { id: 'supmsg' }),
+    body));
+}
+
+function requestSummary(r) {
+  if (r.type === 'NewArticle')
+    return `${r.articleName}: ${r.quantity || 0} Stück, EK ${eur.format(r.purchasePrice)}, VK-Vorschlag ${eur.format(r.suggestedPrice)}`;
+  if (r.type === 'PriceChange')
+    return `${r.articleName}: EK ${r.currentPurchasePrice != null ? eur.format(r.currentPurchasePrice) : '–'} → ${eur.format(r.purchasePrice)}`;
+  return `${r.articleName}: ${r.quantity} Stück`;
+}
+
+function requestCard(r) {
+  const err = h('p', { class: 'error', role: 'alert' });
+  const fields = [];
+  const body = { price: null, purchasePrice: null, categoryId: null, minStock: null, note: null };
+  let read = () => true;
+
+  if (r.type === 'NewArticle') {
+    const cat = selectBox(adm.categories.map((c) => [c.id, c.name]), r.categoryId ?? (adm.categories[0] && adm.categories[0].id));
+    const price = h('input', { type: 'text', inputmode: 'decimal', value: moneyInput(r.suggestedPrice) });
+    const cost = h('input', { type: 'text', inputmode: 'decimal', value: moneyInput(r.purchasePrice) });
+    const min = h('input', { type: 'number', min: '0', step: '1', value: '2' });
+    const hint = h('span', { class: 'hint' });
+    const upd = () => {
+      const mi = marginInfo(parseMoney(price.value), parseMoney(cost.value));
+      hint.textContent = mi ? `Marge: ${eur.format(mi.margin)} (${pctFmt(mi.pct)})${mi.negative ? ' ⚠ unter Einkaufspreis' : ''}` : '';
+      hint.classList.toggle('minus', !!(mi && mi.negative));
+    };
+    price.addEventListener('input', upd); cost.addEventListener('input', upd); upd();
+    fields.push(field('Kategorie', cat), h('label', {}, 'Verkaufspreis im Shop (€)', price, hint),
+      field('Einkaufspreis (€)', cost, 'Vom Lieferanten gewünscht, änderbar.'), field('Mindestbestand', min));
+    read = () => {
+      body.categoryId = Number(cat.value); body.price = parseMoney(price.value);
+      body.purchasePrice = parseMoney(cost.value); body.minStock = parseWhole(min.value);
+      if (!(body.price > 0)) { err.textContent = 'Bitte einen Verkaufspreis eingeben.'; return false; }
+      if (!(body.purchasePrice >= 0)) { err.textContent = 'Bitte einen gültigen Einkaufspreis eingeben.'; return false; }
+      if (Number.isNaN(body.minStock)) body.minStock = 0;
+      return true;
+    };
+  } else if (r.type === 'Delivery' && r.currentPurchasePrice == null) {
+    const cost = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'z. B. 0,80' });
+    fields.push(field('Einkaufspreis je Stück (€)', cost, 'Für diesen Artikel ist noch kein Einkaufspreis hinterlegt.'));
+    read = () => {
+      body.purchasePrice = parseMoney(cost.value);
+      if (!(body.purchasePrice >= 0)) { err.textContent = 'Bitte den Einkaufspreis angeben, damit die Abrechnung stimmt.'; return false; }
+      return true;
+    };
+  }
+
+  const info = [];
+  if (r.type === 'PriceChange') {
+    const mi = marginInfo(r.currentPrice, r.purchasePrice);
+    info.push(h('p', {}, `Einkaufspreis ${r.currentPurchasePrice != null ? eur.format(r.currentPurchasePrice) : '–'} → `,
+      h('strong', {}, eur.format(r.purchasePrice))),
+      mi && h('p', { class: 'small' + (mi.negative ? ' minus' : ' muted') },
+        `Bei aktuellem Verkaufspreis ${eur.format(r.currentPrice)}: Marge ${eur.format(mi.margin)} (${pctFmt(mi.pct)})`
+        + (mi.negative ? ' ⚠ Du würdest unter Einkaufspreis verkaufen.' : '')));
+  }
+  if (r.type === 'Delivery') {
+    const unit = r.currentPurchasePrice;
+    info.push(h('p', {}, h('strong', {}, `${r.quantity} Stück`), ` ${r.articleName} · Bestand jetzt ${r.currentStock ?? '–'}`),
+      unit != null && h('p', { class: 'muted small' }, `Abrechnung an den Lieferanten: ${r.quantity} × ${eur.format(unit)} = ${eur.format(unit * r.quantity)}`));
+  }
+  if (r.type === 'NewArticle')
+    info.push(h('p', {}, h('strong', {}, r.articleName), ` · Anfangslieferung ${r.quantity || 0} Stück`));
+
+  const approve = h('button', {
+    class: 'btn primary', type: 'button',
+    onclick: async () => {
+      err.textContent = '';
+      if (!read()) return;
+      approve.disabled = true;
+      try {
+        await api(`/admin/suppliers/requests/${r.id}/approve`, 'POST', body);
+        toast('Genehmigt.'); aSuppliers();
+      } catch (ex) { errText(err, ex); approve.disabled = false; }
+    }
+  }, '✓ Genehmigen');
+  const reject = h('button', {
+    class: 'btn', type: 'button',
+    onclick: async () => {
+      const reason = window.prompt('Warum lehnst du ab? Der Lieferant sieht den Grund.');
+      if (reason === null) return;
+      try { await api(`/admin/suppliers/requests/${r.id}/reject`, 'POST', { reason }); toast('Abgelehnt.'); aSuppliers(); }
+      catch (ex) { errText(err, ex); }
+    }
+  }, 'Ablehnen');
+
+  return h('article', { class: 'panel reqcard' },
+    h('div', { class: 'ohead' }, h('strong', {}, REQ_TYPE[r.type] || r.type),
+      h('span', { class: 'muted small' }, `${r.supplierName} · ${dt.format(new Date(r.createdAt))}`)),
+    info,
+    r.note && h('p', { class: 'note' }, `„${r.note}“`),
+    fields.length > 0 && h('div', { class: 'formgrid' }, fields),
+    err,
+    h('div', { class: 'actions' }, approve, reject));
+}
+
+function supplierPayables(payables, suppliers) {
+  const markOne = async (p) => {
+    if (!window.confirm(`${eur.format(p.amount)} an ${p.supplierName} als bezahlt markieren?`)) return;
+    try { await api(`/admin/suppliers/payables/${p.id}/paid`, 'POST', { note: '' }); toast('Als bezahlt markiert.'); aSuppliers(); }
+    catch (e) { report(e); }
+  };
+  const markAll = async (s) => {
+    if (!window.confirm(`Alle offenen Beträge an ${s.displayName} (${eur.format(s.openAmount)}) als bezahlt markieren?`)) return;
+    try { await api(`/admin/suppliers/${s.userId}/paid-all`, 'POST', { note: '' }); toast('Alles bezahlt.'); aSuppliers(); }
+    catch (e) { report(e); }
+  };
+  const withOpen = suppliers.filter((s) => s.openAmount > 0);
+  return h('div', { class: 'stack' },
+    h('div', { class: 'kpis' }, withOpen.length
+      ? withOpen.map((s) => h('div', { class: 'panel kpi' }, h('span', { class: 'muted small' }, `Offen an ${s.displayName}`),
+        h('strong', {}, eur.format(s.openAmount)),
+        h('button', { class: 'btn small', type: 'button', onclick: () => markAll(s) }, '✓ Alles bezahlt')))
+      : h('div', { class: 'panel kpi' }, h('span', { class: 'muted small' }, 'Offen an Lieferanten'), h('strong', { class: 'ok' }, 'Alles bezahlt ✓'))),
+    table(['Datum', 'Lieferant', 'Lieferung', 'Betrag', 'Status', ''],
+      payables.map((p) => h('tr', { class: p.isPaid ? 'done' : '' },
+        h('td', { class: 'nowrap' }, fmtDate(p.createdAt)),
+        h('td', {}, p.supplierName),
+        h('td', {}, p.description, h('div', { class: 'muted small' }, `${p.quantity} × ${eur.format(p.unitCost)}`)),
+        h('td', { class: 'num' }, eur.format(p.amount)),
+        h('td', {}, p.isPaid ? h('span', { class: 'tag ok' }, `bezahlt ${fmtDate(p.paidAt)}`) : h('span', { class: 'tag warn' }, 'offen')),
+        h('td', {}, !p.isPaid && h('button', { class: 'btn small', type: 'button', onclick: () => markOne(p) }, 'Bezahlt'))))));
+}
+
+function supplierList(suppliers) {
+  return h('div', { class: 'stack' },
+    h('p', { class: 'muted small' }, 'Lieferant wird man unter „Benutzer“ → „Als Lieferant freischalten“. Lieferanten melden '
+      + 'neue Artikel, Preise und Lieferungen; wirksam wird alles erst nach deiner Genehmigung.'),
+    table(['Lieferant', 'Artikel', 'Offene Meldungen', 'Offen', 'Bezahlt'],
+      suppliers.map((s) => h('tr', {},
+        h('td', {}, h('strong', {}, s.displayName), h('div', { class: 'muted small' }, s.username)),
+        h('td', { class: 'num' }, s.articles),
+        h('td', { class: 'num' }, s.pendingRequests),
+        h('td', { class: 'num' + (s.openAmount > 0 ? ' warn' : '') }, eur.format(s.openAmount)),
+        h('td', { class: 'num' }, eur.format(s.paidAmount))))));
 }

@@ -72,7 +72,7 @@ if (demo && (await articles.ListAsync()).Count == 0)
 
 if (resetAdmin)
 {
-    var admin = (await users.ListAsync(Kiosk.Core.Models.UserRole.Admin)).First();
+    var admin = (await users.ListAsync(Kiosk.Core.Models.UserRole.Admin)).OrderByDescending(u => u.IsOwner).First();
     var pw = await users.ResetPasswordAsync(admin.Id, "System");
     Console.WriteLine($"Neues Passwort für '{admin.Username}': {pw.Value}  (beim nächsten Login ändern)");
 }
@@ -92,7 +92,7 @@ if (newCustomer is not null)
 
 await using var host = new KioskWebHost(articles, orders, users, stock, new AuditService(factory),
     new AvatarStore(Path.Combine(Path.GetDirectoryName(dbPath)!, "avatars")), new DebtService(factory),
-    new ReportService(factory), new FavoriteService(factory));
+    new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock));
 var started = await host.StartAsync(settings);
 if (!started.Ok)
 {

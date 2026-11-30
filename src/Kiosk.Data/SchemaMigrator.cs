@@ -76,6 +76,53 @@ public static class SchemaMigrator
                 CREATE UNIQUE INDEX IF NOT EXISTS "IX_Favorites_UserId_ArticleId" ON "Favorites" ("UserId", "ArticleId");
                 """);
         }),
+        (4, "Lieferanten, Inhaber-Rolle und Lieferanten-Abrechnung", async (c, tx) =>
+        {
+            await AddColumnAsync(c, tx, "Users", "IsOwner", "INTEGER NOT NULL DEFAULT 0");
+            await AddColumnAsync(c, tx, "Users", "IsSupplier", "INTEGER NOT NULL DEFAULT 0");
+            await AddColumnAsync(c, tx, "Articles", "SupplierId", "INTEGER NULL REFERENCES \"Users\" (\"Id\") ON DELETE SET NULL");
+            await ExecAsync(c, tx, """
+                CREATE INDEX IF NOT EXISTS "IX_Articles_SupplierId" ON "Articles" ("SupplierId");
+                CREATE TABLE IF NOT EXISTS "SupplierRequests" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_SupplierRequests" PRIMARY KEY AUTOINCREMENT,
+                    "SupplierId" INTEGER NOT NULL REFERENCES "Users" ("Id") ON DELETE RESTRICT,
+                    "Type" INTEGER NOT NULL,
+                    "Status" INTEGER NOT NULL,
+                    "ArticleId" INTEGER NULL REFERENCES "Articles" ("Id") ON DELETE SET NULL,
+                    "Name" TEXT NULL,
+                    "CategoryId" INTEGER NULL,
+                    "SuggestedPrice" INTEGER NULL,
+                    "PurchasePrice" INTEGER NULL,
+                    "Quantity" INTEGER NULL,
+                    "Note" TEXT NULL,
+                    "CreatedAt" TEXT NOT NULL,
+                    "DecidedAt" TEXT NULL,
+                    "DecidedBy" TEXT NULL,
+                    "DecisionNote" TEXT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_SupplierRequests_SupplierId_Status" ON "SupplierRequests" ("SupplierId", "Status");
+                CREATE TABLE IF NOT EXISTS "SupplierPayables" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_SupplierPayables" PRIMARY KEY AUTOINCREMENT,
+                    "SupplierId" INTEGER NOT NULL REFERENCES "Users" ("Id") ON DELETE RESTRICT,
+                    "RequestId" INTEGER NULL,
+                    "ArticleId" INTEGER NULL,
+                    "Description" TEXT NOT NULL,
+                    "Quantity" INTEGER NOT NULL,
+                    "UnitCost" INTEGER NOT NULL,
+                    "Amount" INTEGER NOT NULL,
+                    "CreatedAt" TEXT NOT NULL,
+                    "IsPaid" INTEGER NOT NULL DEFAULT 0,
+                    "PaidAt" TEXT NULL,
+                    "PaidBy" TEXT NULL,
+                    "PaidNote" TEXT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_SupplierPayables_SupplierId_IsPaid" ON "SupplierPayables" ("SupplierId", "IsPaid");
+                """);
+            // Das erste Admin-Konto (bei der Ersteinrichtung „admin“) wird Inhaber
+            await ExecAsync(c, tx, """
+                UPDATE "Users" SET "IsOwner" = 1
+                WHERE "Id" = (SELECT MIN("Id") FROM "Users" WHERE "Role" = 1)
+                  AND NOT EXISTS (SELECT 1 FROM "Users" WHERE "IsOwner" = 1);
+                """);
+        }),
     };
 
     public static int LatestVersion => Steps[^1].Version;

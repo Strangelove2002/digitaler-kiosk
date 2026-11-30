@@ -224,3 +224,23 @@ Tabellen `PurchasePriceHistory` und `Favorites`. Ältere Bestellungen haben kein
 
 **Automatischer Test:** Jeder Pull Request wird auf GitHub gebaut, mit dem kompletten Selbsttest geprüft und probehalber
 als Linux-Paket erstellt (Reiter „Actions“, Workflow „Test“).
+
+## Erweiterung Paket 4: Lieferanten, Rollen, Version
+
+**Rollen**
+- Das erste Admin-Konto (normalerweise `admin`) ist automatisch der **Inhaber** 👑 – auch bei bestehenden Datenbanken.
+- Jeder Admin kann unter „Benutzer“ anderen Konten **Admin-Rechte geben**.
+- **Entziehen** kann Admin-Rechte nur der Inhaber. Dem Inhaber kann niemand die Rechte nehmen, ihn sperren oder sein Passwort zurücksetzen.
+- Andere Admins dürfen weitere Admins nicht sperren oder deren Passwort zurücksetzen – das darf nur der Inhaber.
+- Wer Admin-Rechte bekommt oder verliert, wird abgemeldet und meldet sich einfach neu an.
+
+**Lieferanten**
+- Unter „Benutzer“ → „Als Lieferant freischalten“. Lieferanten können weiter normal einkaufen und haben zusätzlich den Menüpunkt „Lieferant“.
+- Dort können sie **neue Artikel anbieten** (Name, Kategorie, ihr Preis je Stück, Verkaufspreis-Vorschlag, erste Liefermenge), **Lieferungen melden** und **Preisänderungen** für ihre Artikel vorschlagen.
+- Nichts davon wirkt sofort: Unter „Lieferanten“ → „Meldungen“ genehmigst du oder lehnst mit Begründung ab. Beim neuen Artikel kannst du Verkaufspreis, Einkaufspreis, Kategorie und Mindestbestand noch anpassen.
+- Erst mit der Genehmigung wird der Artikel angelegt bzw. der Bestand gebucht bzw. der Einkaufspreis geändert.
+- Jede genehmigte Lieferung erzeugt einen offenen Betrag an den Lieferanten („Abrechnung“), den du einzeln oder mit „Alles bezahlt“ abhakst. Der Lieferant sieht seinen offenen und bezahlten Betrag.
+
+**Version und Easter Egg**
+- Unten links steht die Version. Sie kommt aus dem Release-Tag (z. B. `v1.1.0` → „Version 1.1.0“). Ohne Zahl im Tag wird automatisch hochgezählt (`1.0.<Build-Nummer>`).
+- 7× schnell auf die Version klicken … 🏓 (Maus oder W/S bzw. ↑/↓, Leertaste = Pause, Esc = Ende).

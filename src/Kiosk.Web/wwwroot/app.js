@@ -169,8 +169,10 @@ async function boot() {
   catch (e) { report(e); return; }
   const nav = (id, label) => h('button', { class: 'btn navbtn', id: 'nav-' + id, type: 'button', onclick: () => show(id) }, label);
   const isAdmin = state.me && state.me.role === 'Admin';
-  const views = isAdmin ? ADMIN_VIEWS
-    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['settings', 'Einstellungen']];
+  const views = (isAdmin ? ADMIN_VIEWS
+    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['settings', 'Einstellungen']]).slice();
+  // Lieferanten (Kunde oder Admin) bekommen zusätzlich ihren eigenen Bereich – direkt vor „Einstellungen“.
+  if (state.me && state.me.isSupplier) views.splice(views.length - 1, 0, ['supplier', 'Lieferant']);
   if (state.view === 'profile') state.view = 'settings';
   state.navIds = views.map((v) => v[0]);
   // Admin startet nach dem Anmelden in der Artikelverwaltung; spätere Neuaufbauten behalten die Ansicht.
@@ -179,6 +181,7 @@ async function boot() {
     state.adminLanded = true;
   }
   if (!isAdmin && String(state.view).startsWith('a-')) state.view = 'catalog';
+  if (state.view === 'supplier' && !(state.me && state.me.isSupplier)) state.view = 'catalog';
   const me = state.me;
   const cartBtn = (extra) => h('button', { class: 'btn primary cartbtn' + extra, type: 'button', onclick: () => show('cart') }, '🛒 Warenkorb');
   root.replaceChildren(
@@ -188,14 +191,16 @@ async function boot() {
         h('button', { class: 'userbox', type: 'button', title: 'Einstellungen', onclick: () => show('settings') },
           avatarEl(me, 'md'),
           h('span', { class: 'who' }, h('strong', {}, me.displayName || me.username),
-            h('span', { class: 'muted small' }, me.role === 'Admin' ? 'Administrator' : 'Kunde'))),
+            h('span', { class: 'muted small' }, roleLabel(me)))),
         h('div', { class: 'debtslot' }),
         h('nav', { class: 'nav' }, views.map(([id, label]) => nav(id, label))),
         cartBtn(''),
         h('div', { class: 'spacer' }),
         h('div', { class: 'sidelabel' }, 'Darstellung'),
         themeSwitch(false),
-        h('button', { class: 'btn ghost', type: 'button', onclick: logout }, 'Abmelden')),
+        h('button', { class: 'btn ghost', type: 'button', onclick: logout }, 'Abmelden'),
+        h('button', { class: 'versionbtn', id: 'version', type: 'button', title: 'Programmversion', onclick: versionClick },
+          'Version ' + (state.version || '…'))),
       h('div', { class: 'content' },
         h('header', { class: 'mobilebar' },
           h('button', { class: 'btn ghost', type: 'button', 'aria-label': 'Menü öffnen', onclick: () => document.body.classList.add('menu-open') }, '☰'),
@@ -209,7 +214,31 @@ async function boot() {
   updateBadge();
   renderDebtBadge(state.debt);
   refreshDebt();
+  loadVersion();
+  if (isAdmin && typeof refreshPendingBadge === 'function') refreshPendingBadge();
   show(state.view);
+}
+
+function roleLabel(me) {
+  const base = me.isOwner ? 'Inhaber' : me.role === 'Admin' ? 'Administrator' : 'Kunde';
+  return me.isSupplier ? base + ' · Lieferant' : base;
+}
+
+// ---------- Version (unten links) – viele schnelle Klicks starten Pong ----------
+async function loadVersion() {
+  if (!state.version) {
+    try { state.version = (await api('/version')).version; } catch { state.version = '?'; }
+  }
+  const b = $('version'); if (b) b.textContent = 'Version ' + state.version;
+}
+function versionClick() {
+  const now = Date.now();
+  const v = versionClick;
+  v.hits = (v.hits || []).filter((t) => now - t < 2500);
+  v.hits.push(now);
+  const n = v.hits.length;
+  if (n >= 7) { v.hits = []; document.body.classList.remove('menu-open'); const t = $('toast'); if (t) t.classList.remove('show'); if (typeof openPong === 'function') openPong(); }
+  else if (n >= 4) toast(`🏓 noch ${7 - n} …`);
 }
 
 async function show(view) {
@@ -223,6 +252,7 @@ async function show(view) {
   else if (view === 'cart') await viewCart();
   else if (view === 'orders') await viewOrders();
   else if (view === 'debts') await viewDebts();
+  else if (view === 'supplier') await viewSupplier();
   else viewSettings();
   window.scrollTo(0, 0);
 }

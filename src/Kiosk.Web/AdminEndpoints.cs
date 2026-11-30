@@ -5,7 +5,9 @@ using Kiosk.Data.Services;
 
 namespace Kiosk.Web;
 
-public record AdminArticleRequest(string? Name, int CategoryId, decimal Price, int MinStock, int InitialStock, decimal? PurchasePrice);
+public record AdminArticleRequest(string? Name, int CategoryId, decimal Price, int MinStock, int InitialStock, decimal? PurchasePrice,
+    int? SupplierId);
+public record FlagRequest(bool Value);
 public record SaleRequest(decimal? SalePrice, bool Active, DateTime? Start, DateTime? End);
 public record ActiveRequest(bool Active);
 public record NameRequest(string? Name);
@@ -16,11 +18,12 @@ public record StatusRequest(OrderStatus Status);
 
 public record AdminArticleDto(int Id, string Name, int CategoryId, string CategoryName, decimal Price, decimal? SalePrice,
     bool SaleActive, DateTime? SaleStart, DateTime? SaleEnd, bool OnSale, bool IsActive, int Stock, int MinStock, bool LowStock,
-    decimal? PurchasePrice);
+    decimal? PurchasePrice, int? SupplierId);
 public record PurchasePriceDto(DateTime ValidFrom, decimal? Price, string Actor);
 public record MovementDto(int Id, DateTime CreatedAt, int ArticleId, string ArticleName, string Type, int Quantity,
     int StockAfter, string? Note, string Actor);
-public record CustomerDto(int Id, string Username, string DisplayName, bool IsLocked, bool MustChangePassword, DateTime CreatedAt);
+public record CustomerDto(int Id, string Username, string DisplayName, bool IsLocked, bool MustChangePassword, DateTime CreatedAt,
+    string Role, bool IsOwner, bool IsSupplier);
 public record NewCustomerDto(int Id, string Username, string Password);
 public record PasswordDto(string Password);
 public record AdminOrderItemDto(string Name, int Quantity, decimal UnitPrice, decimal RegularPrice, decimal LineTotal);
@@ -33,6 +36,7 @@ public record AuditDto(int Id, DateTime Timestamp, string Actor, string Action, 
 internal static class AdminEndpoints
 {
     private static string Actor(HttpContext ctx) => ApiEndpoints.ClaimValue(ctx.User, ClaimTypes.Name) ?? "admin";
+    private static int ActorId(HttpContext ctx) => int.Parse(ApiEndpoints.ClaimValue(ctx.User, ClaimTypes.NameIdentifier)!);
 
     // SQLite liefert Zeiten ohne Zeitzone; gespeichert wird UTC, also für den Browser so kennzeichnen.
     private static DateTime U(DateTime d) => DateTime.SpecifyKind(d, DateTimeKind.Utc);
@@ -47,7 +51,7 @@ internal static class AdminEndpoints
 
     private static AdminArticleDto ToDto(Article a, DateTime now) =>
         new(a.Id, a.Name, a.CategoryId, a.Category?.Name ?? "", a.Price, a.SalePrice, a.SaleActive,
-            U(a.SaleStart), U(a.SaleEnd), a.IsOnSale(now), a.IsActive, a.Stock, a.MinStock, a.IsLowStock, a.PurchasePrice);
+            U(a.SaleStart), U(a.SaleEnd), a.IsOnSale(now), a.IsActive, a.Stock, a.MinStock, a.IsLowStock, a.PurchasePrice, a.SupplierId);
 
     private static AdminOrderDto ToDto(Order o, decimal paid) =>
         new(o.Id, U(o.CreatedAt), o.Status.ToString(), o.User?.DisplayName ?? "", o.User?.Username ?? "",
@@ -68,7 +72,7 @@ internal static class AdminEndpoints
 
         g.MapPost("/articles", async (AdminArticleRequest r, ArticleService svc, HttpContext ctx) =>
         {
-            var res = await svc.CreateAsync(new ArticleInput(r.Name ?? "", r.CategoryId, r.Price, r.MinStock, r.InitialStock, r.PurchasePrice), Actor(ctx));
+            var res = await svc.CreateAsync(new ArticleInput(r.Name ?? "", r.CategoryId, r.Price, r.MinStock, r.InitialStock, r.PurchasePrice, r.SupplierId), Actor(ctx));
             return res.Ok ? Results.Ok(new { id = res.Value!.Id }) : Fail(res.Error);
         });
 
@@ -77,7 +81,7 @@ internal static class AdminEndpoints
 
         g.MapPut("/articles/{id:int}", async (int id, AdminArticleRequest r, ArticleService svc, HttpContext ctx) =>
         {
-            var res = await svc.UpdateAsync(id, new ArticleInput(r.Name ?? "", r.CategoryId, r.Price, r.MinStock, 0, r.PurchasePrice), Actor(ctx));
+            var res = await svc.UpdateAsync(id, new ArticleInput(r.Name ?? "", r.CategoryId, r.Price, r.MinStock, 0, r.PurchasePrice, r.SupplierId), Actor(ctx));
             return res.Ok ? Results.Ok(new { id }) : Fail(res.Error);
         });
 
@@ -113,9 +117,25 @@ internal static class AdminEndpoints
                     m.Quantity, m.StockAfter, m.Note, m.Actor)).ToList()));
 
         // ---------- Kunden ----------
+        // Alle Benutzerkonten mit Rollen (Inhaber, Admin, Lieferant, Kunde)
         g.MapGet("/customers", async (UserService svc) =>
-            Results.Ok((await svc.ListAsync(UserRole.Customer)).Select(u =>
-                new CustomerDto(u.Id, u.Username, u.DisplayName, u.IsLocked, u.MustChangePassword, U(u.CreatedAt))).ToList()));
+            Results.Ok((await svc.ListAsync()).OrderByDescending(u => u.IsOwner).ThenBy(u => u.Role == UserRole.Admin ? 0 : 1)
+                .ThenBy(u => u.Username).Select(u =>
+                new CustomerDto(u.Id, u.Username, u.DisplayName, u.IsLocked, u.MustChangePassword, U(u.CreatedAt),
+                    u.Role.ToString(), u.IsOwner, u.IsSupplier)).ToList()));
+
+        // Admin-Rechte: geben darf jeder Admin, entziehen nur der Inhaber
+        g.MapPost("/customers/{id:int}/admin", async (int id, FlagRequest r, UserService svc, HttpContext ctx) =>
+        {
+            var res = await svc.SetAdminAsync(ActorId(ctx), id, r.Value);
+            return res.Ok ? Results.Ok(new { id }) : Fail(res.Error, StatusCodes.Status403Forbidden);
+        });
+
+        g.MapPost("/customers/{id:int}/supplier", async (int id, FlagRequest r, UserService svc, HttpContext ctx) =>
+        {
+            var res = await svc.SetSupplierAsync(id, r.Value, Actor(ctx));
+            return res.Ok ? Results.Ok(new { id }) : Fail(res.Error);
+        });
 
         g.MapPost("/customers", async (CustomerRequest r, UserService svc, HttpContext ctx) =>
         {
@@ -127,12 +147,17 @@ internal static class AdminEndpoints
 
         g.MapPost("/customers/{id:int}/lock", async (int id, LockRequest r, UserService svc, HttpContext ctx) =>
         {
+            var allowed = await svc.CanManageAsync(ActorId(ctx), id);
+            if (!allowed.Ok) return Fail(allowed.Error, StatusCodes.Status403Forbidden);
+            if (id == ActorId(ctx) && r.Locked) return Fail("Du kannst dein eigenes Konto nicht sperren.");
             var res = await svc.SetLockedAsync(id, r.Locked, Actor(ctx));
             return res.Ok ? Results.Ok(new { id }) : Fail(res.Error);
         });
 
         g.MapPost("/customers/{id:int}/reset-password", async (int id, UserService svc, HttpContext ctx) =>
         {
+            var allowed = await svc.CanManageAsync(ActorId(ctx), id);
+            if (!allowed.Ok) return Fail(allowed.Error, StatusCodes.Status403Forbidden);
             var res = await svc.ResetPasswordAsync(id, Actor(ctx));
             return res.Ok ? Results.Ok(new PasswordDto(res.Value!)) : Fail(res.Error);
         });

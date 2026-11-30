@@ -15,7 +15,49 @@ public class User
     public string? AvatarFile { get; set; }
     /// <summary>Optionales Schuldenlimit. Ist es erreicht, sind keine neuen Bestellungen möglich.</summary>
     public decimal? CreditLimit { get; set; }
+    /// <summary>Inhaber: höchste Rechte, kann nicht gesperrt oder herabgestuft werden; nur er entzieht Admin-Rechte.</summary>
+    public bool IsOwner { get; set; }
+    /// <summary>Lieferant: darf Artikel, Preise und Lieferungen melden (wirksam nach Genehmigung). Zusätzlich normal einkaufen.</summary>
+    public bool IsSupplier { get; set; }
     public List<Order> Orders { get; set; } = new();
+}
+
+/// <summary>Meldung eines Lieferanten: neuer Artikel, neuer Einkaufspreis oder Lieferung. Wirkt erst nach Genehmigung.</summary>
+public class SupplierRequest
+{
+    public int Id { get; set; }
+    public int SupplierId { get; set; }
+    public SupplierRequestType Type { get; set; }
+    public SupplierRequestStatus Status { get; set; } = SupplierRequestStatus.Pending;
+    public int? ArticleId { get; set; }
+    public string? Name { get; set; }                  // neuer Artikel
+    public int? CategoryId { get; set; }               // neuer Artikel
+    public decimal? SuggestedPrice { get; set; }       // Wunsch-Verkaufspreis (neuer Artikel)
+    public decimal? PurchasePrice { get; set; }        // Preis, den der Lieferant bekommt
+    public int? Quantity { get; set; }                 // gelieferte Menge
+    public string? Note { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? DecidedAt { get; set; }
+    public string? DecidedBy { get; set; }
+    public string? DecisionNote { get; set; }
+}
+
+/// <summary>Betrag, den der Kiosk einem Lieferanten schuldet (aus einer genehmigten Lieferung).</summary>
+public class SupplierPayable
+{
+    public int Id { get; set; }
+    public int SupplierId { get; set; }
+    public int? RequestId { get; set; }
+    public int? ArticleId { get; set; }
+    public string Description { get; set; } = "";
+    public int Quantity { get; set; }
+    public decimal UnitCost { get; set; }
+    public decimal Amount { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public bool IsPaid { get; set; }
+    public DateTime? PaidAt { get; set; }
+    public string? PaidBy { get; set; }
+    public string? PaidNote { get; set; }
 }
 
 /// <summary>Zahlung oder Gutschrift eines Nutzers. Wird nie gelöscht, nur storniert (mit Begründung).</summary>
@@ -81,6 +123,9 @@ public class Article
 
     /// <summary>Aktueller Einkaufspreis je Stück (optional). Änderungen stehen in der Einkaufspreis-Historie.</summary>
     public decimal? PurchasePrice { get; set; }
+
+    /// <summary>Lieferant dieses Artikels (optional).</summary>
+    public int? SupplierId { get; set; }
 
     /// <summary>Optimistic Concurrency, verhindert gleichzeitiges Überschreiben.</summary>
     public int Version { get; set; }

@@ -68,7 +68,7 @@ public class UserService
         await using var db = _factory.CreateDbContext();
         var u = await db.Users.FirstOrDefaultAsync(x => x.Id == userId);
         if (u is null) return Result.Fail("Benutzer nicht gefunden.");
-        if (u.Role == UserRole.Admin) return Result.Fail("Admin-Konten können nicht gesperrt werden.");
+        if (u.IsOwner) return Result.Fail("Das Inhaber-Konto kann nicht gesperrt werden.");
         u.IsLocked = locked;
         Audit.Add(db, actor, locked ? "Konto gesperrt" : "Konto freigegeben", details: $"Benutzer {u.Username}");
         await db.SaveChangesAsync();
@@ -152,6 +152,61 @@ public class UserService
         Audit.Add(db, actor, fileName is null ? "Profilbild entfernt" : "Profilbild geändert", details: $"Benutzer {u.Username}");
         await db.SaveChangesAsync();
         return Result<string?>.Success(old);
+    }
+
+    /// <summary>
+    /// Darf <paramref name="actorId"/> das Konto <paramref name="targetId"/> verwalten (sperren, Passwort zurücksetzen)?
+    /// Das Inhaber-Konto verwaltet nur der Inhaber selbst, andere Admin-Konten nur der Inhaber.
+    /// </summary>
+    public async Task<Result> CanManageAsync(int actorId, int targetId)
+    {
+        await using var db = _factory.CreateDbContext();
+        var actor = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == actorId);
+        var target = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == targetId);
+        if (actor is null || target is null) return Result.Fail("Benutzer nicht gefunden.");
+        if (target.IsOwner && actor.Id != target.Id) return Result.Fail("Das Inhaber-Konto kann nur vom Inhaber selbst geändert werden.");
+        if (target.Role == UserRole.Admin && !actor.IsOwner && actor.Id != target.Id)
+            return Result.Fail("Andere Administratoren kann nur der Inhaber ändern.");
+        return Result.Success();
+    }
+
+    /// <summary>Admin-Rechte geben (jeder Admin) oder entziehen (nur der Inhaber, nie beim Inhaber selbst).</summary>
+    public async Task<Result> SetAdminAsync(int actorId, int targetId, bool admin)
+    {
+        await using var db = _factory.CreateDbContext();
+        var actor = await db.Users.FirstOrDefaultAsync(u => u.Id == actorId);
+        var target = await db.Users.FirstOrDefaultAsync(u => u.Id == targetId);
+        if (actor is null || target is null) return Result.Fail("Benutzer nicht gefunden.");
+        if (actor.Role != UserRole.Admin || actor.IsLocked) return Result.Fail("Keine Berechtigung.");
+        if (admin)
+        {
+            if (target.Role == UserRole.Admin) return Result.Success();
+            if (target.IsLocked) return Result.Fail("Gesperrte Konten können keine Admin-Rechte bekommen.");
+            target.Role = UserRole.Admin;
+            Audit.Add(db, actor.Username, "Admin-Rechte vergeben", details: $"Benutzer {target.Username}");
+        }
+        else
+        {
+            if (target.Role != UserRole.Admin) return Result.Success();
+            if (target.IsOwner) return Result.Fail("Dem Inhaber können die Admin-Rechte nicht entzogen werden.");
+            if (!actor.IsOwner) return Result.Fail("Nur der Inhaber kann Admin-Rechte entziehen.");
+            target.Role = UserRole.Customer;
+            Audit.Add(db, actor.Username, "Admin-Rechte entzogen", details: $"Benutzer {target.Username}");
+        }
+        await db.SaveChangesAsync();
+        return Result.Success();
+    }
+
+    public async Task<Result> SetSupplierAsync(int targetId, bool supplier, string actor)
+    {
+        await using var db = _factory.CreateDbContext();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == targetId);
+        if (u is null) return Result.Fail("Benutzer nicht gefunden.");
+        if (u.IsSupplier == supplier) return Result.Success();
+        u.IsSupplier = supplier;
+        Audit.Add(db, actor, supplier ? "Lieferant freigeschaltet" : "Lieferant entfernt", details: $"Benutzer {u.Username}");
+        await db.SaveChangesAsync();
+        return Result.Success();
     }
 
     public async Task<User?> GetAsync(int id)

@@ -5,7 +5,8 @@ using Microsoft.EntityFrameworkCore;
 namespace Kiosk.Data.Services;
 
 /// <param name="PurchasePrice">Einkaufspreis je Stück; null = keiner hinterlegt. Bei UpdateAsync wird der Wert immer übernommen.</param>
-public record ArticleInput(string Name, int CategoryId, decimal Price, int MinStock, int InitialStock = 0, decimal? PurchasePrice = null);
+public record ArticleInput(string Name, int CategoryId, decimal Price, int MinStock, int InitialStock = 0, decimal? PurchasePrice = null,
+    int? SupplierId = null);
 
 public class ArticleService
 {
@@ -74,6 +75,8 @@ public class ArticleService
         await using var db = _factory.CreateDbContext();
         if (!await db.Categories.AnyAsync(c => c.Id == input.CategoryId))
             return Result<Article>.Fail("Bitte eine gültige Kategorie wählen.");
+        if (input.SupplierId is not null && !await db.Users.AnyAsync(u => u.Id == input.SupplierId && u.IsSupplier))
+            return Result<Article>.Fail("Der gewählte Lieferant existiert nicht.");
 
         var a = new Article
         {
@@ -82,7 +85,8 @@ public class ArticleService
             Price = input.Price,
             MinStock = input.MinStock,
             Stock = input.InitialStock,
-            PurchasePrice = input.PurchasePrice is null ? null : Math.Round(input.PurchasePrice.Value, 2)
+            PurchasePrice = input.PurchasePrice is null ? null : Math.Round(input.PurchasePrice.Value, 2),
+            SupplierId = input.SupplierId
         };
         db.Articles.Add(a);
         // Der Audit-Eintrag nutzt den Namen; die Artikel-ID wird im Detailtext nachgetragen.
@@ -119,6 +123,14 @@ public class ArticleService
         if (a is null) return Result<Article>.Fail("Artikel nicht gefunden.");
         if (!await db.Categories.AnyAsync(c => c.Id == input.CategoryId))
             return Result<Article>.Fail("Bitte eine gültige Kategorie wählen.");
+
+        if (input.SupplierId is not null && !await db.Users.AnyAsync(u => u.Id == input.SupplierId && u.IsSupplier))
+            return Result<Article>.Fail("Der gewählte Lieferant existiert nicht.");
+        if (a.SupplierId != input.SupplierId)
+        {
+            Audit.Add(db, actor, "Lieferant zugeordnet", a, details: input.SupplierId is null ? "kein Lieferant" : $"Lieferant #{input.SupplierId}");
+            a.SupplierId = input.SupplierId;
+        }
 
         var newCost = input.PurchasePrice is null ? (decimal?)null : Math.Round(input.PurchasePrice.Value, 2);
         if (a.PurchasePrice != newCost)
