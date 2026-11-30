@@ -8,4 +8,8 @@
   <ItemGroup>
     <ProjectReference Include="..\Kiosk.Web\Kiosk.Web.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Weboberfläche ausdrücklich mitliefern (auch beim Veröffentlichen für Windows und Linux) -->
+    <None Include="..\Kiosk.Web\wwwroot\**" LinkBase="wwwroot" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
