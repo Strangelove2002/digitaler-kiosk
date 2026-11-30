@@ -1,0 +1,571 @@
+'use strict';
+
+const eur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
+const dt = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+const $ = (id) => document.getElementById(id);
+const root = $('app');
+const SILENT = new Set(['unauthorized', 'mcp']);
+const STATUS = { Neu: ['Neu', 0], InBearbeitung: ['In Bearbeitung', 1], Erledigt: ['Erledigt', 2], Storniert: ['Storniert', 3] };
+
+const state = {
+  me: null, view: 'catalog', items: [], categories: [], known: new Map(),
+  cart: new Map(), filter: { search: '', category: '', sale: false }
+};
+
+// ---------- Darstellung (Hell / Dunkel / System) ----------
+const THEMES = [['light', '☀️', 'Hell'], ['dark', '🌙', 'Dunkel'], ['system', '🖥️', 'System']];
+function applyTheme(t) {
+  const theme = THEMES.some(([k]) => k === t) ? t : 'system';
+  if (theme === 'system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem('kiosk.theme', theme); } catch { /* nur Komfort für die Anmeldeseite */ }
+  for (const b of document.querySelectorAll('.themesw button')) b.classList.toggle('active', b.dataset.t === theme);
+}
+try { applyTheme(localStorage.getItem('kiosk.theme') || 'system'); } catch { /* egal */ }
+
+async function setTheme(t) {
+  const before = (state.me && state.me.theme) || 'system';
+  applyTheme(t);
+  try {
+    await api('/settings/theme', 'POST', { theme: t });   // pro Nutzer in der Datenbank
+    if (state.me) state.me.theme = t;
+  } catch (e) { applyTheme(before); report(e); }
+}
+
+function themeSwitch(big) {
+  const cur = (state.me && state.me.theme) || 'system';
+  return h('div', { class: 'themesw' + (big ? ' big' : ''), role: 'group', 'aria-label': 'Darstellung' },
+    THEMES.map(([k, icon, label]) => h('button', {
+      type: 'button', 'data-t': k, class: k === cur ? 'active' : '', 'aria-label': label, title: label,
+      onclick: () => setTheme(k)
+    }, icon, h('span', {}, ' ' + label))));
+}
+
+// ---------- Profilbild / Initialen ----------
+function initials(name) {
+  const parts = String(name || '?').trim().split(/[\s._-]+/).filter(Boolean);
+  return ((parts[0] || '?')[0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+}
+function colorIndex(s) { let x = 0; for (const c of String(s)) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x % 6; }
+function initialsAvatar(me, size) {
+  return h('span', { class: `avatar ${size} av${colorIndex(me.username)}`, 'aria-hidden': 'true' }, initials(me.displayName || me.username));
+}
+function avatarEl(me, size) {
+  if (!me.hasAvatar) return initialsAvatar(me, size);
+  return h('img', {
+    class: `avatar ${size}`, alt: '', src: '/api/avatar?v=' + encodeURIComponent(me.avatarVersion || ''),
+    onerror: (e) => e.target.replaceWith(initialsAvatar(me, size))
+  });
+}
+
+// ---------- Hilfsfunktionen ----------
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));   // Text immer als Text, nie als HTML
+  }
+  return el;
+}
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const cents = (x) => Math.round(x * 100);
+const unit = (a) => (a.onSale ? a.salePrice : a.price);
+
+function toast(msg) {
+  const t = $('toast'); if (!t) return;
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+const report = (e) => { if (!SILENT.has(e.message)) toast(e.message); };
+
+async function api(path, method = 'GET', body) {
+  const res = await fetch('/api' + path, {
+    method, credentials: 'same-origin',
+    headers: { 'X-Kiosk': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  let data = null;
+  try { data = await res.json(); } catch { /* leere Antwort */ }
+  if (res.status === 401 && path !== '/login') {
+    state.me = null; renderLogin('Bitte melde dich erneut an.'); throw new Error('unauthorized');
+  }
+  if (res.status === 403 && data && data.code === 'mustChangePassword') {
+    renderChangePassword(true); throw new Error('mcp');
+  }
+  if (!res.ok) throw new Error((data && data.error) || 'Das hat leider nicht geklappt.');
+  return data;
+}
+
+// ---------- Anmeldung ----------
+function renderLogin(msg) {
+  const err = h('p', { class: 'error', role: 'alert' }, msg || '');
+  const user = h('input', { type: 'text', autocomplete: 'username', required: true });
+  const pass = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const form = h('form', {
+    class: 'panel narrow',
+    onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = '';
+      try {
+        state.me = await api('/login', 'POST', { username: user.value, password: pass.value });
+        applyTheme(state.me.theme);
+        if (state.me.mustChangePassword) renderChangePassword(true); else boot();
+      } catch (ex) { err.textContent = ex.message; pass.value = ''; }
+    }
+  },
+    h('h1', {}, '🍬 Digitaler Kiosk'), h('p', { class: 'muted' }, 'Bitte melde dich an.'),
+    h('label', {}, 'Benutzername', user), h('label', {}, 'Passwort', pass), err,
+    h('button', { class: 'btn primary', type: 'submit' }, 'Anmelden'));
+  root.replaceChildren(h('div', { class: 'center' }, form));
+  user.focus();
+}
+
+function passwordForm(forced) {
+  const err = h('p', { class: 'error', role: 'alert' });
+  const oldPw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const newPw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: '8' });
+  const rep = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: '8' });
+  return h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = '';
+      if (newPw.value !== rep.value) { err.textContent = 'Die beiden neuen Passwörter stimmen nicht überein.'; return; }
+      try {
+        await api('/change-password', 'POST', { oldPassword: oldPw.value, newPassword: newPw.value });
+        state.me.mustChangePassword = false;
+        if (forced) boot(); else { e.target.reset(); toast('Passwort geändert.'); }
+      } catch (ex) { if (!SILENT.has(ex.message)) err.textContent = ex.message; }
+    }
+  },
+    h('label', {}, forced ? 'Startpasswort' : 'Bisheriges Passwort', oldPw),
+    h('label', {}, 'Neues Passwort (mindestens 8 Zeichen)', newPw),
+    h('label', {}, 'Neues Passwort wiederholen', rep), err,
+    h('button', { class: 'btn primary', type: 'submit' }, 'Passwort speichern'));
+}
+
+function renderChangePassword() {
+  root.replaceChildren(h('div', { class: 'center' }, h('div', { class: 'panel narrow' },
+    h('h1', {}, 'Neues Passwort'),
+    h('p', { class: 'muted' }, 'Dein Passwort ist ein Startpasswort. Bitte lege jetzt ein eigenes fest.'),
+    passwordForm(true))));
+}
+
+async function logout() {
+  try { await api('/logout', 'POST'); } catch { /* egal */ }
+  state.me = null; state.cart.clear(); state.known = new Map(); state.view = 'catalog'; state.adminLanded = false; state.debt = null;
+  renderLogin();
+}
+
+// ---------- Rahmen ----------
+async function boot() {
+  try { state.categories = await api('/categories'); await loadCatalog(); }
+  catch (e) { report(e); return; }
+  const nav = (id, label) => h('button', { class: 'btn navbtn', id: 'nav-' + id, type: 'button', onclick: () => show(id) }, label);
+  const isAdmin = state.me && state.me.role === 'Admin';
+  const views = isAdmin ? ADMIN_VIEWS
+    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['settings', 'Einstellungen']];
+  if (state.view === 'profile') state.view = 'settings';
+  state.navIds = views.map((v) => v[0]);
+  // Admin startet nach dem Anmelden in der Artikelverwaltung; spätere Neuaufbauten behalten die Ansicht.
+  if (isAdmin && !state.adminLanded) {
+    if (!String(state.view).startsWith('a-')) state.view = 'a-articles';
+    state.adminLanded = true;
+  }
+  if (!isAdmin && String(state.view).startsWith('a-')) state.view = 'catalog';
+  const me = state.me;
+  const cartBtn = (extra) => h('button', { class: 'btn primary cartbtn' + extra, type: 'button', onclick: () => show('cart') }, '🛒 Warenkorb');
+  root.replaceChildren(
+    h('div', { class: 'layout' },
+      h('aside', { class: 'sidebar', id: 'sidebar', 'aria-label': 'Navigation' },
+        h('div', { class: 'brand' }, '🍬 Digitaler Kiosk'),
+        h('button', { class: 'userbox', type: 'button', title: 'Einstellungen', onclick: () => show('settings') },
+          avatarEl(me, 'md'),
+          h('span', { class: 'who' }, h('strong', {}, me.displayName || me.username),
+            h('span', { class: 'muted small' }, me.role === 'Admin' ? 'Administrator' : 'Kunde'))),
+        h('div', { class: 'debtslot' }),
+        h('nav', { class: 'nav' }, views.map(([id, label]) => nav(id, label))),
+        cartBtn(''),
+        h('div', { class: 'spacer' }),
+        h('div', { class: 'sidelabel' }, 'Darstellung'),
+        themeSwitch(false),
+        h('button', { class: 'btn ghost', type: 'button', onclick: logout }, 'Abmelden')),
+      h('div', { class: 'content' },
+        h('header', { class: 'mobilebar' },
+          h('button', { class: 'btn ghost', type: 'button', 'aria-label': 'Menü öffnen', onclick: () => document.body.classList.add('menu-open') }, '☰'),
+          h('div', { class: 'brand' }, '🍬 Kiosk'),
+          h('div', { class: 'debtslot' }),
+          cartBtn(' compact'),
+          h('button', { class: 'avatarbtn', type: 'button', 'aria-label': 'Einstellungen', onclick: () => show('settings') }, avatarEl(me, 'sm'))),
+        h('main', { id: 'main' }))),
+    h('div', { class: 'scrim', onclick: () => document.body.classList.remove('menu-open') }),
+    h('div', { id: 'toast', class: 'toast', role: 'status' }));
+  updateBadge();
+  renderDebtBadge(state.debt);
+  refreshDebt();
+  show(state.view);
+}
+
+async function show(view) {
+  state.view = view;
+  document.body.classList.remove('menu-open');
+  for (const id of state.navIds || []) {
+    const b = $('nav-' + id); if (b) b.classList.toggle('active', id === view);
+  }
+  if (String(view).startsWith('a-')) await adminShow(view);
+  else if (view === 'catalog') { try { await loadCatalog(); } catch (e) { return report(e); } viewCatalog(); }
+  else if (view === 'cart') await viewCart();
+  else if (view === 'orders') await viewOrders();
+  else if (view === 'debts') await viewDebts();
+  else viewSettings();
+  window.scrollTo(0, 0);
+}
+
+function updateBadge() {
+  let n = 0, c = 0;
+  for (const [id, q] of state.cart) { const a = state.known.get(id); if (a) { n += q; c += cents(unit(a)) * q; } }
+  for (const b of document.querySelectorAll('.cartbtn'))
+    b.textContent = n ? `🛒 ${n} · ${eur.format(c / 100)}` : (b.classList.contains('compact') ? '🛒' : '🛒 Warenkorb');
+}
+
+// ---------- Katalog ----------
+async function loadCatalog() {
+  const all = await api('/articles');
+  state.known = new Map(all.map((a) => [a.id, a]));
+  const f = state.filter, term = f.search.trim().toLocaleLowerCase('de');
+  const items = all.filter((a) =>
+    (!term || a.name.toLocaleLowerCase('de').includes(term)) &&
+    (!f.category || String(a.categoryId) === String(f.category)) &&
+    (!f.sale || a.onSale));
+  items.sort((a, b) => (b.onSale - a.onSale) || a.name.localeCompare(b.name, 'de'));
+  state.items = items;
+}
+
+function viewCatalog() {
+  const search = h('input', {
+    type: 'search', placeholder: 'Artikel suchen …', 'aria-label': 'Artikel suchen', value: state.filter.search,
+    oninput: debounce(async (e) => {
+      state.filter.search = e.target.value;
+      try { await loadCatalog(); } catch (ex) { return report(ex); }
+      renderGrid();
+    }, 250)
+  });
+  $('main').replaceChildren(
+    h('div', { class: 'toolbar' }, search), h('div', { class: 'chips', id: 'chips' }), h('div', { class: 'grid', id: 'grid' }));
+  renderChips(); renderGrid();
+}
+
+async function setFilter(p) {
+  Object.assign(state.filter, p);
+  try { await loadCatalog(); } catch (e) { return report(e); }
+  renderChips(); renderGrid();
+}
+
+function renderChips() {
+  const f = state.filter;
+  const chip = (label, active, on) =>
+    h('button', { class: 'chip' + (active ? ' active' : ''), type: 'button', onclick: on }, label);
+  $('chips').replaceChildren(
+    chip('Alle', !f.category && !f.sale, () => setFilter({ category: '', sale: false })),
+    chip('🔥 Angebote', f.sale, () => setFilter({ category: '', sale: true })),
+    ...state.categories.map((c) =>
+      chip(c.name, !f.sale && String(f.category) === String(c.id), () => setFilter({ category: String(c.id), sale: false }))));
+}
+
+function renderGrid() {
+  const grid = $('grid'); if (!grid) return;
+  if (!state.items.length) { grid.replaceChildren(h('p', { class: 'muted' }, 'Keine Artikel gefunden.')); return; }
+  grid.replaceChildren(...state.items.map(card));
+}
+
+function card(a) {
+  const left = a.stock - (state.cart.get(a.id) || 0);
+  const pct = a.onSale ? Math.round((1 - a.salePrice / a.price) * 100) : 0;
+  const stockCls = a.stock <= 0 ? 'out' : a.stock <= 3 ? 'low' : '';
+  return h('article', { class: 'card' + (a.onSale ? ' sale' : '') + (a.stock <= 0 ? ' soldout' : '') },
+    a.onSale && h('span', { class: 'badge' }, `−${pct} %`),
+    h('div', { class: 'cat' }, a.categoryName),
+    h('h3', {}, a.name),
+    h('div', { class: 'price' },
+      a.onSale
+        ? [h('span', { class: 'now' }, eur.format(a.salePrice)), h('s', { class: 'old' }, eur.format(a.price))]
+        : h('span', { class: 'now' }, eur.format(a.price))),
+    h('div', { class: 'stock ' + stockCls }, a.stock <= 0 ? 'Ausverkauft' : `Verfügbar: ${a.stock}`),
+    a.onSale && a.saleEnd && h('div', { class: 'until' }, `Angebot bis ${new Date(a.saleEnd).toLocaleDateString('de-DE')}`),
+    h('button', { class: 'btn primary', type: 'button', disabled: left <= 0, onclick: () => addToCart(a) },
+      a.stock <= 0 ? 'Ausverkauft' : left <= 0 ? 'Maximal im Warenkorb' : 'In den Warenkorb'));
+}
+
+function addToCart(a) {
+  const cur = state.cart.get(a.id) || 0;
+  if (cur >= a.stock) return;
+  state.cart.set(a.id, cur + 1);
+  updateBadge(); renderGrid(); toast(`${a.name} im Warenkorb`);
+}
+
+// ---------- Warenkorb ----------
+async function refreshKnown() {
+  const all = await api('/articles');
+  state.known = new Map(all.map((a) => [a.id, a]));
+  for (const [id, q] of [...state.cart]) {      // Artikel entfernen/kürzen, die nicht mehr verfügbar sind
+    const a = state.known.get(id);
+    if (!a || a.stock <= 0) state.cart.delete(id);
+    else if (q > a.stock) state.cart.set(id, a.stock);
+  }
+  updateBadge();
+}
+
+async function viewCart() {
+  try { await refreshKnown(); } catch (e) { return report(e); }
+  renderCart();
+}
+
+function changeQty(id, d) {
+  const a = state.known.get(id); if (!a) return;
+  const n = (state.cart.get(id) || 0) + d;
+  if (n <= 0) state.cart.delete(id);
+  else if (n <= a.stock) state.cart.set(id, n);
+  updateBadge(); renderCart();
+}
+
+function renderCart(msg) {
+  const main = $('main');
+  const lines = [...state.cart].map(([id, q]) => ({ a: state.known.get(id), q })).filter((l) => l.a);
+  if (!lines.length) {
+    main.replaceChildren(h('section', { class: 'panel' }, h('h2', {}, 'Warenkorb'),
+      h('p', { class: 'muted' }, 'Dein Warenkorb ist leer.'),
+      h('button', { class: 'btn', type: 'button', onclick: () => show('catalog') }, 'Zum Kiosk')));
+    return;
+  }
+  const total = lines.reduce((s, l) => s + cents(unit(l.a)) * l.q, 0);
+  const saved = lines.reduce((s, l) => s + (cents(l.a.price) - cents(unit(l.a))) * l.q, 0);
+  const submit = h('button', { class: 'btn primary', type: 'button', onclick: () => submitOrder(submit) }, 'Bestellung absenden');
+  main.replaceChildren(h('section', { class: 'panel' },
+    h('h2', {}, 'Warenkorb'),
+    lines.map(({ a, q }) => h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('strong', {}, a.name),
+        h('div', { class: 'muted small' },
+          a.onSale ? [h('s', {}, eur.format(a.price)), ' ', h('span', { class: 'now sale' }, eur.format(a.salePrice))] : eur.format(a.price))),
+      h('div', { class: 'qty' },
+        h('button', { class: 'btn small', type: 'button', 'aria-label': 'Weniger', onclick: () => changeQty(a.id, -1) }, '−'),
+        h('span', {}, q),
+        h('button', { class: 'btn small', type: 'button', 'aria-label': 'Mehr', disabled: q >= a.stock, onclick: () => changeQty(a.id, 1) }, '+')),
+      h('div', { class: 'line' }, eur.format(cents(unit(a)) * q / 100)),
+      h('button', { class: 'btn small ghost', type: 'button', 'aria-label': 'Entfernen',
+        onclick: () => { state.cart.delete(a.id); updateBadge(); renderCart(); } }, '✕'))),
+    h('div', { class: 'sum' }, h('span', {}, 'Gesamt'), h('span', {}, eur.format(total / 100))),
+    saved > 0 && h('div', { class: 'saved' }, `Du sparst ${eur.format(saved / 100)}`),
+    msg && h('p', { class: 'error', role: 'alert' }, msg),
+    h('div', { class: 'actions' }, submit,
+      h('button', { class: 'btn', type: 'button', onclick: () => show('catalog') }, 'Weiter einkaufen'))));
+}
+
+async function submitOrder(btn) {
+  btn.disabled = true;
+  try {
+    const order = await api('/orders', 'POST',
+      { lines: [...state.cart].map(([articleId, quantity]) => ({ articleId, quantity })) });
+    state.cart.clear(); updateBadge(); renderThanks(order);
+    refreshDebt();
+  } catch (e) {
+    if (SILENT.has(e.message)) return;
+    try { await refreshKnown(); } catch { /* egal */ }
+    renderCart(e.message);
+  }
+}
+
+function renderThanks(o) {
+  $('main').replaceChildren(h('section', { class: 'panel' },
+    h('h2', {}, '✅ Danke für deine Bestellung!'),
+    h('p', {}, `Bestellung #${o.id} · ${eur.format(o.total)}` + (o.discountTotal > 0 ? ` · gespart: ${eur.format(o.discountTotal)}` : '')),
+    h('p', { class: 'muted' }, 'Den Status siehst du unter „Bestellungen“.'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', type: 'button', onclick: () => show('orders') }, 'Meine Bestellungen'),
+      h('button', { class: 'btn', type: 'button', onclick: () => show('catalog') }, 'Zurück zum Kiosk'))));
+}
+
+// ---------- Bestellungen & Profil ----------
+async function viewOrders() {
+  let orders;
+  try { orders = await api('/orders'); } catch (e) { return report(e); }
+  $('main').replaceChildren(h('section', { class: 'stack' },
+    h('h2', {}, 'Meine Bestellungen'),
+    orders.length ? orders.map(orderCard) : h('p', { class: 'muted' }, 'Noch keine Bestellungen.')));
+}
+
+function orderCard(o) {
+  return h('article', { class: 'panel' },
+    h('div', { class: 'ohead' },
+      h('strong', {}, `Bestellung #${o.id}`),
+      h('span', { class: 'ohtags' }, payTag(o),
+        h('span', { class: 'status st' + (STATUS[o.status] || [o.status, 0])[1] }, (STATUS[o.status] || [o.status])[0]))),
+    h('div', { class: 'muted small' }, dt.format(new Date(o.createdAt))),
+    h('ul', { class: 'items' }, o.items.map((i) =>
+      h('li', {}, h('span', {}, `${i.quantity} × ${i.name}`), h('span', {}, eur.format(i.lineTotal))))),
+    h('div', { class: 'sum' }, h('span', {}, 'Gesamt'), h('span', {}, eur.format(o.total))),
+    o.discountTotal > 0 && h('div', { class: 'saved' }, `Gespart: ${eur.format(o.discountTotal)}`));
+}
+
+// ---------- Offene Zahlungen (nur das eigene Konto) ----------
+function payTag(o) {
+  if (o.status === 'Storniert' || !(o.total > 0)) return null;
+  if (o.paid >= o.total) return h('span', { class: 'tag ok' }, 'bezahlt');
+  if (o.paid > 0) return h('span', { class: 'tag warn' }, `teilweise bezahlt (${eur.format(o.paid)})`);
+  return h('span', { class: 'tag' }, 'offen');
+}
+
+function renderDebtBadge(d) {
+  for (const slot of document.querySelectorAll('.debtslot')) {
+    if (!d || !(d.balance > 0)) { slot.replaceChildren(); continue; }
+    slot.replaceChildren(h('button', {
+      class: 'debtbadge' + (d.overdue || d.highDebt ? ' alarm' : ''), type: 'button', title: 'Offene Zahlungen',
+      onclick: () => show(state.me && state.me.role === 'Admin' ? 'a-debts' : 'debts')
+    }, `Offen: ${eur.format(d.balance)}`));
+  }
+}
+
+async function refreshDebt() {
+  try { state.debt = await api('/debts/me'); } catch { return; }
+  renderDebtBadge(state.debt);
+}
+
+function debtSummary(d) {
+  const open = Math.max(d.balance, 0);
+  return h('section', { class: 'panel debtsum' },
+    d.balance > 0
+      ? [h('div', { class: 'muted small' }, 'Offener Betrag'), h('div', { class: 'bigamount' + (d.overdue ? ' alarm' : '') }, eur.format(d.balance))]
+      : d.credit > 0
+        ? [h('div', { class: 'muted small' }, 'Guthaben'), h('div', { class: 'bigamount ok' }, eur.format(d.credit))]
+        : [h('div', { class: 'muted small' }, 'Stand'), h('div', { class: 'bigamount ok' }, 'Alles bezahlt ✓')],
+    d.creditLimit != null && h('p', { class: 'muted small' },
+      `Limit für offene Zahlungen: ${eur.format(d.creditLimit)} · noch ${eur.format(Math.max(d.creditLimit - open, 0))} verfügbar`),
+    d.lastPayment && h('p', { class: 'muted small' }, `Letzte Zahlung: ${fmtDate(d.lastPayment)}`));
+}
+
+function debtHints(d, forAdmin) {
+  const who = forAdmin ? 'Der älteste offene Posten' : 'Dein ältester offener Posten';
+  return [
+    d.overdue && h('div', { class: 'alert' }, h('strong', {}, '⏰ Zahlungserinnerung: '),
+      `${who} ist älter als ${d.reminderDays} Tage` + (forAdmin ? '.' : '. Bitte begleiche ihn beim Kiosk-Team.')),
+    !d.overdue && d.highDebt && h('div', { class: 'alert' }, h('strong', {}, '💡 Hinweis: '),
+      forAdmin ? 'Hoher offener Betrag.' : 'Dein offener Betrag ist recht hoch. Denk ans Begleichen.'),
+    d.creditLimit != null && d.balance >= d.creditLimit && h('div', { class: 'alert' }, h('strong', {}, '⛔ Limit erreicht: '),
+      forAdmin ? 'Neue Bestellungen sind gesperrt.' : 'Neue Bestellungen sind erst nach einer Zahlung wieder möglich.')
+  ];
+}
+
+function itemsTable(items, action) {
+  return table(['Datum', 'Posten', 'Betrag', 'Bezahlt', 'Rest', action ? '' : null].filter((x) => x !== null),
+    items.map((i) => h('tr', { class: i.rest > 0 ? '' : 'done' },
+      h('td', { class: 'nowrap' }, fmtDate(i.date)),
+      h('td', {}, i.kind === 'order' ? h('span', { class: 'muted small' }, `Bestellung #${i.id} · `) : null, i.description),
+      h('td', { class: 'num' }, eur.format(i.amount)),
+      h('td', { class: 'num' }, eur.format(i.paid)),
+      h('td', { class: 'num' + (i.rest > 0 ? ' warn' : '') }, i.rest > 0 ? eur.format(i.rest) : '✓'),
+      action && h('td', {}, i.rest > 0 ? action(i) : ''))));
+}
+
+function paymentsTable(payments, action) {
+  return table(['Datum', 'Art', 'Betrag', 'Notiz', action ? 'Erfasst von' : null, action ? '' : null].filter((x) => x !== null),
+    payments.map((p) => h('tr', { class: p.isReversed ? 'reversed' : '' },
+      h('td', { class: 'nowrap' }, dt.format(new Date(p.date))),
+      h('td', {}, p.methodText, p.isReversed && h('span', { class: 'tag sale' }, 'storniert')),
+      h('td', { class: 'num' }, eur.format(p.amount)),
+      h('td', {}, p.note || '', p.isReversed && p.reversalReason ? h('div', { class: 'muted small' }, `Storno: ${p.reversalReason}`) : null),
+      action && h('td', {}, p.recordedBy),
+      action && h('td', {}, p.isReversed ? '' : action(p)))));
+}
+
+async function viewDebts() {
+  let d;
+  try { d = await api('/debts/me'); } catch (e) { return report(e); }
+  state.debt = d; renderDebtBadge(d);
+  const open = d.items.filter((i) => i.rest > 0);
+  $('main').replaceChildren(h('div', { class: 'stack' },
+    h('h2', {}, 'Meine offenen Zahlungen'),
+    debtHints(d, false),
+    debtSummary(d),
+    h('section', {}, h('h3', {}, `Offene Posten (${open.length})`),
+      open.length ? itemsTable(open) : h('p', { class: 'muted' }, 'Keine offenen Posten.')),
+    h('section', {}, h('h3', {}, 'Zahlungen'),
+      d.payments.length ? paymentsTable(d.payments) : h('p', { class: 'muted' }, 'Noch keine Zahlungen.')),
+    d.items.length > open.length && h('details', { class: 'panel' },
+      h('summary', {}, `Alle Posten anzeigen (${d.items.length})`), itemsTable(d.items))));
+}
+
+// ---------- Einstellungen ----------
+function viewSettings() {
+  const m = state.me;
+  const err = h('p', { class: 'error', role: 'alert', id: 'averr' });
+  const file = h('input', {
+    type: 'file', accept: 'image/jpeg,image/png,image/webp', class: 'visually-hidden', tabindex: '-1',
+    onchange: (e) => uploadAvatar(e, err)
+  });
+  $('main').replaceChildren(h('div', { class: 'settings' },
+    h('h2', {}, 'Einstellungen'),
+    h('section', { class: 'panel' },
+      h('h3', {}, 'Profil'),
+      h('div', { class: 'avatarrow' },
+        avatarEl(m, 'lg'),
+        h('div', {},
+          h('strong', {}, m.displayName || m.username), h('br'),
+          h('span', { class: 'muted small' }, `Benutzername: ${m.username} · ${m.role === 'Admin' ? 'Administrator' : 'Kunde'}`),
+          h('div', { class: 'actions' },
+            h('button', { class: 'btn primary', type: 'button', onclick: () => file.click() },
+              m.hasAvatar ? 'Bild ersetzen' : 'Bild hochladen'),
+            m.hasAvatar && h('button', { class: 'btn', type: 'button', onclick: () => removeAvatar(err) }, 'Bild entfernen')),
+          h('span', { class: 'hint' }, 'JPG, PNG oder WebP, höchstens 2 MB. Wird quadratisch auf 256×256 Pixel zugeschnitten.'))),
+      file, err),
+    h('section', { class: 'panel' },
+      h('h3', {}, 'Darstellung'),
+      themeSwitch(true),
+      h('p', { class: 'hint' }, '„System“ folgt der Einstellung deines Geräts. Die Auswahl wird in deinem Konto gespeichert und gilt auf allen Geräten.')),
+    h('section', { class: 'panel' },
+      h('h3', {}, 'Passwort ändern'),
+      passwordForm(false))));
+}
+
+async function uploadAvatar(e, err) {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  err.textContent = '';
+  if (!f) return;
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(f.type)) { err.textContent = 'Bitte ein JPG-, PNG- oder WebP-Bild wählen.'; return; }
+  if (f.size > 2 * 1024 * 1024) { err.textContent = 'Das Bild ist größer als 2 MB.'; return; }
+  const fd = new FormData();
+  fd.append('file', f);
+  try {
+    const res = await fetch('/api/avatar', { method: 'POST', credentials: 'same-origin', headers: { 'X-Kiosk': '1' }, body: fd });
+    let data = null;
+    try { data = await res.json(); } catch { /* leer */ }
+    if (res.status === 401) { state.me = null; renderLogin('Bitte melde dich erneut an.'); return; }
+    if (!res.ok) { err.textContent = (data && data.error) || 'Das Hochladen hat nicht geklappt.'; return; }
+    state.me = data;
+    await boot();
+    toast('Profilbild gespeichert.');
+  } catch { err.textContent = 'Das Hochladen hat nicht geklappt.'; }
+}
+
+async function removeAvatar(err) {
+  try {
+    state.me = await api('/avatar', 'DELETE');
+    await boot();
+    toast('Profilbild entfernt.');
+  } catch (ex) { if (!SILENT.has(ex.message)) err.textContent = ex.message; }
+}
+
+// ---------- Start ----------
+(async function init() {
+  try {
+    const r = await fetch('/api/me', { credentials: 'same-origin' });
+    if (!r.ok) { renderLogin(); return; }
+    state.me = await r.json();
+    applyTheme(state.me.theme);
+    if (state.me.mustChangePassword) renderChangePassword(true); else boot();
+  } catch { renderLogin(); }
+})();

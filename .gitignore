@@ -1,0 +1,10 @@
+bin/
+obj/
+publish/
+publish-linux/
+*.tar.gz
+*.db
+*.db-wal
+*.db-shm
+.vs/
+*.user

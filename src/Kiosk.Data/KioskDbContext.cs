@@ -1,0 +1,133 @@
+using Kiosk.Core.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kiosk.Data;
+
+public class KioskDbContext : DbContext
+{
+    public KioskDbContext(DbContextOptions<KioskDbContext> options) : base(options) { }
+
+    public DbSet<User> Users => Set<User>();
+    public DbSet<Category> Categories => Set<Category>();
+    public DbSet<Article> Articles => Set<Article>();
+    public DbSet<StockMovement> StockMovements => Set<StockMovement>();
+    public DbSet<Order> Orders => Set<Order>();
+    public DbSet<OrderItem> OrderItems => Set<OrderItem>();
+    public DbSet<AuditEntry> AuditLog => Set<AuditEntry>();
+    public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<PaymentAllocation> PaymentAllocations => Set<PaymentAllocation>();
+    public DbSet<DebtAdjustment> DebtAdjustments => Set<DebtAdjustment>();
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        // Geldbeträge als ganze Cent-Werte speichern (SQLite kennt kein echtes decimal).
+        var cents = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<decimal, long>(
+            v => (long)Math.Round(v * 100m, MidpointRounding.AwayFromZero), v => v / 100m);
+        var centsNullable = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<decimal?, long?>(
+            v => v == null ? null : (long)Math.Round(v.Value * 100m, MidpointRounding.AwayFromZero),
+            v => v == null ? null : v.Value / 100m);
+
+        b.Entity<User>(e =>
+        {
+            e.HasIndex(x => x.Username).IsUnique();
+            e.Property(x => x.Username).HasMaxLength(64).IsRequired();
+            e.Property(x => x.DisplayName).HasMaxLength(128);
+            e.Property(x => x.AvatarFile).HasMaxLength(64);
+            e.Property(x => x.CreditLimit).HasConversion(centsNullable);
+        });
+
+        b.Entity<Category>(e =>
+        {
+            e.HasIndex(x => x.Name).IsUnique();
+            e.Property(x => x.Name).HasMaxLength(64).IsRequired();
+        });
+
+        b.Entity<Article>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(128).IsRequired();
+            e.Property(x => x.Price).HasConversion(cents);
+            e.Property(x => x.SalePrice).HasConversion(centsNullable);
+            e.Property(x => x.Version).IsConcurrencyToken();
+            e.Ignore(x => x.IsLowStock);
+            e.HasOne(x => x.Category).WithMany(c => c.Articles).HasForeignKey(x => x.CategoryId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<StockMovement>(e =>
+        {
+            e.HasIndex(x => x.CreatedAt);
+            e.HasOne(x => x.Article).WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<Order>(e =>
+        {
+            e.Property(x => x.Total).HasConversion(cents);
+            e.Property(x => x.DiscountTotal).HasConversion(cents);
+            e.HasIndex(x => x.CreatedAt);
+            e.HasOne(x => x.User).WithMany(u => u.Orders).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<OrderItem>(e =>
+        {
+            e.Property(x => x.RegularPrice).HasConversion(cents);
+            e.Property(x => x.UnitPrice).HasConversion(cents);
+            e.Ignore(x => x.LineTotal);
+            e.Ignore(x => x.LineDiscount);
+            e.HasOne<Order>().WithMany(o => o.Items).HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<Payment>(e =>
+        {
+            e.Property(x => x.Amount).HasConversion(cents);
+            e.Property(x => x.Note).HasMaxLength(500);
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.CreatedAt);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<PaymentAllocation>(e =>
+        {
+            e.Property(x => x.Amount).HasConversion(cents);
+            e.HasIndex(x => x.PaymentId);
+            e.HasIndex(x => x.OrderId);
+            e.HasIndex(x => x.AdjustmentId);
+            e.HasOne<Payment>().WithMany().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<DebtAdjustment>().WithMany().HasForeignKey(x => x.AdjustmentId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<DebtAdjustment>(e =>
+        {
+            e.Property(x => x.Amount).HasConversion(cents);
+            e.Property(x => x.Reason).HasMaxLength(500).IsRequired();
+            e.HasIndex(x => x.UserId);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<AuditEntry>(e =>
+        {
+            e.Property(x => x.Amount).HasConversion(centsNullable);
+            e.HasIndex(x => x.Timestamp);
+        });
+    }
+
+    /// <summary>Das Audit-Log ist append-only: Änderungen und Löschungen werden hart abgelehnt.</summary>
+    private void GuardAuditLog()
+    {
+        foreach (var entry in ChangeTracker.Entries<AuditEntry>())
+            if (entry.State is EntityState.Modified or EntityState.Deleted)
+                throw new InvalidOperationException("Das Vorgangsprotokoll darf nicht verändert oder gelöscht werden.");
+    }
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        GuardAuditLog();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken ct = default)
+    {
+        GuardAuditLog();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, ct);
+    }
+}

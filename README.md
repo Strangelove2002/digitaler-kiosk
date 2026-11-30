@@ -1,0 +1,198 @@
+# Digitaler Kiosk
+
+## Stand
+- Schritt 1: Datenmodell, SQLite, Erst-Setup, Backup (`Kiosk.Core`, `Kiosk.Data`)
+- Schritt 2: Geschäftslogik (`Kiosk.Data/Services`) und Selbsttest (`Kiosk.Smoke`)
+- Schritt 3: Webserver und Kunden-Web-App (`Kiosk.Web`), startbar über `Kiosk.Host`
+- Admin-Bereich im Browser: Artikel, Angebote, Kategorien, Lager, Kunden, Bestellungen, Protokoll
+- Erweiterung Paket 1: Datenbank-Migrationen, Seitenleiste, Darkmode pro Nutzer, Profilbild, Einstellungsseite
+- Erweiterung Paket 2: Offene Zahlungen, Teilzahlungen, Korrekturen, Limit, Kassenbuch, CSV-Export
+
+## Einrichten (PowerShell im Ordner mit dieser README)
+
+Die Projektmappe `DigitalerKiosk.sln` ist enthalten, es muss nichts mehr eingetragen werden.
+
+    dotnet build
+    dotnet run --project src\Kiosk.Smoke
+
+Der Selbsttest nutzt eine temporäre Datenbank und meldet jede Prüfung mit OK oder FEHLER.
+
+## Services (Schritt 2)
+| Service | Aufgaben |
+|---|---|
+| `ArticleService` | Artikel und Kategorien, Preisänderung, Angebote (Aktiv-Schalter und Zeitraum), Aktivieren/Deaktivieren, Liste mit Suche/Filter, niedriger Bestand |
+| `StockService` | Ein-/Ausbuchen (Wareneingang, Schwund, Eigenverbrauch, Verkauf, Inventurkorrektur) mit Notiz, Schutz vor negativem Bestand, Bewegungsliste |
+| `OrderService` | Bestellung mit serverseitiger Preis- und Bestandsprüfung in einer Transaktion, Statusfluss, Storno mit Rückbuchung |
+| `UserService` | Kunden anlegen, sperren/freigeben, Passwort-Reset, Login mit Fehlversuch-Sperre, Passwort ändern |
+
+Jede Änderung schreibt im selben Speichervorgang einen Eintrag ins Audit-Log.
+
+## Schritt 3: Anwendung starten
+
+    dotnet sln add src\Kiosk.Web src\Kiosk.Host
+    dotnet build
+    dotnet run --project src\Kiosk.Host -- --demo --lan
+
+- `--demo` legt Beispielartikel und den Kunden `kunde` an (Passwort wird angezeigt). Nur beim ersten Mal nötig.
+- `--lan` erlaubt den Zugriff von anderen Geräten im Netzwerk (wird gespeichert). `--local` schaltet das wieder ab.
+- `--port 5081` ändert den Port (wird gespeichert). Standard: 5080.
+- `--add-customer anna` legt einen weiteren Kunden an.
+- `--reset-admin` setzt das Admin-Passwort neu (falls das Einmal-Passwort verloren ging).
+- Beim ersten Start wird das Admin-Passwort einmalig angezeigt.
+
+Öffnen: `http://localhost:5080` auf diesem PC, andere Geräte nutzen die angezeigte `http://<IP>:5080`-Adresse.
+Beim ersten Start mit `--lan` fragt die Windows-Firewall: Zugriff für **private Netzwerke** erlauben.
+Beenden mit Strg+C. Einstellungen: `%LOCALAPPDATA%\DigitalerKiosk\settings.json`.
+
+## Admin-Bereich
+
+Im Browser als `admin` anmelden (gleiche Adresse wie der Shop). Oben erscheinen dann:
+**Artikel** (anlegen, bearbeiten, Angebot, aktivieren/deaktivieren, Kategorien), **Lager** (ein-/ausbuchen, Bewegungen),
+**Kunden** (anlegen, sperren, Passwort zurücksetzen), **Bestellungen** (Status ändern, stornieren),
+**Protokoll** (alle Vorgänge mit Suche und Zeitraum) und **Shop** (Kundensicht).
+
+## Erweiterung Paket 1: Migrationen, Seitenleiste, Darkmode, Profilbild
+
+**Neu:**
+- Seitenleiste links mit Profil, Navigation, Warenkorb und Darstellungs-Umschalter (☀️ Hell / 🌙 Dunkel / 🖥️ System).
+  Auf dem Handy klappt sie über ☰ auf.
+- Die Darstellung wird **pro Nutzer in der Datenbank** gespeichert und beim Login automatisch angewendet.
+- **Einstellungen:** Profilbild hochladen, ersetzen, entfernen; Darstellung; Passwort ändern.
+- Profilbild: nur JPG/PNG/WebP, max. 2 MB. Der Server prüft die Datei am Inhalt (nicht am Namen), schneidet
+  quadratisch zu, verkleinert auf 256×256 und speichert sie neu als PNG unter einem zufälligen Namen im
+  Datenverzeichnis. Abrufbar nur angemeldet und nur das eigene Bild. Ohne Bild erscheinen die Initialen.
+
+**Datenbank-Migrationen:** Beim Start prüft das Programm die Schema-Version (`PRAGMA user_version`) und ergänzt
+fehlende Spalten. Vorher legt es automatisch eine Sicherung an. Bestehende Daten bleiben erhalten.
+
+**Datenverzeichnis** `%LOCALAPPDATA%\DigitalerKiosk\`:
+
+| Eintrag | Inhalt |
+|---|---|
+| `kiosk.db` | Datenbank |
+| `settings.json` | Port und Netzwerkzugriff |
+| `avatars\` | Profilbilder (nicht über das Web erreichbar) |
+| `backups\` | automatische Sicherungen vor Updates |
+
+**Neue Abhängigkeit:** SkiaSharp 2.88.8 (MIT-Lizenz). `dotnet build` lädt das Paket beim ersten Mal von nuget.org.
+
+**Selbsttest:** `dotnet run --project src\Kiosk.Smoke` prüft jetzt zusätzlich die Migration einer alten Datenbank,
+die Bildprüfung und die Rechtetrennung über echte HTTP-Aufrufe (Testserver auf Port 5199, nur localhost).
+
+## Erweiterung Paket 2: Offene Zahlungen
+
+**Prinzip:** Jede Bestellung ist zunächst offen (angeschrieben). Zahlungen werden automatisch mit den ältesten
+offenen Posten verrechnet; so entstehen Teilzahlungen pro Posten („bezahlt“ / „Rest“). Eine Überzahlung wird
+Guthaben und mit der nächsten Bestellung verrechnet. Stornierte Bestellungen erzeugen keinen offenen Betrag; bereits
+zugeordnetes Geld wird automatisch umverteilt.
+
+**Für Nutzer:** „Offene Zahlungen“ mit offenem Betrag, offenen Posten, Zahlungsverlauf, Erinnerung bei Posten älter als
+30 Tage oder hohem Betrag. Badge „Offen: …“ in der Seitenleiste. Bei Bestellungen steht „offen / teilweise / bezahlt“.
+Der Server liefert immer nur das eigene Konto (Nutzer-ID aus der Anmeldung, nie aus der Anfrage).
+
+**Für Admins:**
+- **Offene Zahlungen:** Übersicht aller Nutzer (sortierbar, Filter „nur mit offenen Zahlungen“, Mindestbetrag, Suche), Detailansicht mit
+  Zahlung erfassen (voll/teilweise), „Als bezahlt markieren“ je Posten, Korrekturen (Gutschrift oder Nachbelastung,
+  Begründung Pflicht), Zahlung stornieren (Begründung Pflicht), Limit für offene Zahlungen je Nutzer.
+- **Limit:** Würde eine Bestellung das Limit überschreiten, wird sie abgelehnt.
+- **Kassenbuch:** Zahlungseingänge je Tag, Woche, Monat oder Zeitraum, Summen je Zahlungsart, Drucken als Tagesabschluss.
+- **Export:** CSV für Excel (Semikolon, deutsches Zahlenformat) für Übersicht, Einzelkonto und Kassenbuch.
+- **Offenen Betrag eintragen** (Offene Zahlungen → „+ Offenen Betrag eintragen“, im Detail oder unter Kunden → „Offene Zahlungen“):
+  Artikel auf einen Nutzer buchen (Bestand wird abgebucht, Limit gilt nicht) oder freien Betrag mit Begründung
+  eintragen, z. B. beim einmaligen Übertragen einer alten Strichliste.
+- **Bezahlt setzen:** „Alles als bezahlt markieren“ im Konto, „Als bezahlt markieren“ je Posten und direkt an jeder Bestellung.
+- Alle Vorgänge stehen im Protokoll. Zahlungen werden nie gelöscht, nur storniert.
+
+**Migration:** Version 2 legt die Tabellen `Payments`, `PaymentAllocations`, `DebtAdjustments` und die Spalte
+`Users.CreditLimit` an. Vorher wird automatisch gesichert. Bestehende Bestellungen gelten danach als offen.
+
+**Wortwahl:** In der Oberfläche heißt es bewusst „Offene Zahlungen“ statt „Schulden“. Intern (Code, API unter
+`/api/debts`, Tabellennamen) bleiben die englischen Namen unverändert.
+
+## Betrieb auf einem anderen PC (z. B. zu Hause)
+
+### 1. Programm erzeugen (auf einem PC mit .NET 8 SDK)
+Doppelklick auf `veroeffentlichen.cmd`. Ergebnis ist der Ordner `publish` mit `Kiosk.Host.exe`, `wwwroot` und
+`kiosk-starten.cmd`. Diese Version enthält .NET selbst; auf dem Ziel-PC muss nichts installiert werden.
+
+### 2. Auf den Ziel-PC kopieren
+Ordner `publish` z. B. nach `C:\Kiosk` kopieren und `kiosk-starten.cmd` starten.
+
+### 3. Vorhandene Daten mitnehmen (optional)
+1. Kiosk auf dem alten PC beenden (Strg+C).
+2. Den kompletten Ordner `%LOCALAPPDATA%\DigitalerKiosk` (Datenbank, Profilbilder, Einstellungen, Sicherungen)
+   auf den neuen PC an dieselbe Stelle kopieren, unter dem Windows-Konto, das den Kiosk startet.
+3. Kiosk auf dem neuen PC starten. Ohne Kopie startet er leer und zeigt ein neues Admin-Passwort.
+
+### 4. Dauerbetrieb
+- Energieoptionen: Ruhezustand/Energiesparen für den Kiosk-PC ausschalten.
+- Autostart bei der Anmeldung (PowerShell, Pfad anpassen):
+
+      schtasks /Create /TN "Digitaler Kiosk" /TR "C:\Kiosk\Kiosk.Host.exe" /SC ONLOGON /RL LIMITED
+
+### 5. Zugriff von außerhalb (Internet)
+Der Kiosk spricht nur HTTP, also unverschlüsselt. **Nicht** per Portfreigabe im Router direkt ins Internet stellen:
+Passwörter und Anmelde-Cookies würden im Klartext übertragen. Stattdessen eine der beiden Varianten:
+
+| Variante | Für wen | Wie |
+|---|---|---|
+| **Cloudflare Tunnel** | Alle Nutzer nur mit Browser, feste Adresse mit HTTPS | Eigene Domain bei Cloudflare, `cloudflared` auf dem Kiosk-PC als Dienst installieren, öffentlichen Hostnamen (z. B. `kiosk.meine-domain.de`) auf `http://localhost:5080` zeigen lassen. Kiosk mit `--local` starten. Optional „Cloudflare Access“ davorschalten (Login per E-Mail-Code). |
+| **VPN (Tailscale, WireGuard, FRITZ!Box-VPN)** | Kleiner, fester Personenkreis | Jedes Gerät bekommt die VPN-App und ruft `http://<Kiosk-PC>:5080` auf. Kiosk mit `--lan` starten. |
+
+Beide Varianten funktionieren auch ohne öffentliche IPv4-Adresse (häufig bei Glasfaser/Kabel, „DS-Lite“) und
+ohne Portfreigabe im Router. Bei Cloudflare Tunnel verlässt der Datenverkehr verschlüsselt den PC; der Kiosk selbst
+bleibt nur lokal erreichbar.
+
+## Betrieb unter Proxmox (Debian-Container)
+
+Der Kiosk läuft auch unter Linux. Empfohlen: unprivilegierter LXC-Container mit Debian 12,
+1 CPU-Kern, 1 GB RAM, 4 GB Speicher. Darin laufen Kiosk (systemd-Dienst `kiosk`) und Cloudflare-Tunnel.
+
+1. **Paket bauen (Windows, Projektordner):** `veroeffentlichen-linux.cmd` → `kiosk-linux.tar.gz`.
+   Daten mitnehmen (optional, Kiosk vorher beenden):
+   `tar -czf kiosk-daten.tar.gz -C "%LOCALAPPDATA%\DigitalerKiosk" .`
+2. **Auf den Proxmox-Host kopieren** (PowerShell): `scp kiosk-linux.tar.gz kiosk-daten.tar.gz root@<PROXMOX-IP>:/root/`
+3. **In den Container schieben** (Proxmox-Shell, `<CTID>` = Container-Nummer):
+   `pct push <CTID> /root/kiosk-linux.tar.gz /root/kiosk-linux.tar.gz` (ebenso `kiosk-daten.tar.gz`)
+4. **Im Container installieren** (Konsole des Containers, als root):
+
+       mkdir -p /root/kiosk && tar -xzf /root/kiosk-linux.tar.gz -C /root/kiosk
+       bash /root/kiosk/install.sh                          # ohne Datenübernahme
+       bash /root/kiosk/install.sh /root/kiosk-daten.tar.gz # mit Datenübernahme
+
+5. **Updates:** neues `kiosk-linux.tar.gz` wie oben hineinkopieren, entpacken, `bash /root/kiosk/install.sh`.
+   Daten in `/var/lib/kiosk` bleiben erhalten; die Datenbank wird beim Start automatisch migriert.
+
+| Aufgabe | Befehl im Container |
+|---|---|
+| Status / Neustart | `systemctl status kiosk` / `systemctl restart kiosk` |
+| Meldungen (auch erstes Admin-Passwort) | `journalctl -u kiosk -e` |
+| Admin-Passwort zurücksetzen | `systemctl stop kiosk && runuser -u kiosk -- env KIOSK_DATA_DIR=/var/lib/kiosk /opt/kiosk/Kiosk.Host --reset-admin` (Ausgabe merken, mit Strg+C beenden), dann `systemctl start kiosk` |
+| Datenordner | `/var/lib/kiosk` (Datenbank, Profilbilder, Sicherungen) |
+
+**Cloudflare Tunnel im Container:** Im Cloudflare-Dashboard beim bestehenden Tunnel unter „Setup Environment“
+Debian / 64-bit wählen und die angezeigten Befehle im Container ausführen. Die Route `http://localhost:5080`
+bleibt unverändert. Danach den Tunnel-Dienst auf dem Windows-PC entfernen
+(`cloudflared.exe service uninstall`, Eingabeaufforderung als Administrator), sonst landen manche Anfragen dort.
+
+## Installation und Updates direkt von GitHub
+
+Einmalig: Projekt in ein **öffentliches** GitHub-Repository hochladen (z. B. `digitaler-kiosk`):
+
+    git init -b main
+    git add .
+    git commit -m "Digitaler Kiosk"
+    git remote add origin https://github.com/<NAME>/digitaler-kiosk.git
+    git push -u origin main
+
+Neue Version veröffentlichen: auf GitHub **Releases → Draft a new release**, Tag z. B. `v1.0.0` anlegen,
+**Publish release**. GitHub führt den Selbsttest unter Linux aus, baut das Paket und hängt `kiosk-linux.tar.gz`
+an das Release an (Fortschritt unter **Actions**, dauert wenige Minuten).
+
+Im Container (als root) installieren oder aktualisieren – derselbe Befehl:
+
+    apt-get update && apt-get install -y curl
+    rm -rf /root/kiosk && mkdir -p /root/kiosk && curl -fsSL https://github.com/<NAME>/digitaler-kiosk/releases/latest/download/kiosk-linux.tar.gz | tar -xz -C /root/kiosk && bash /root/kiosk/install.sh
+
+Daten vom Windows-PC zusätzlich übernehmen: `kiosk-daten.tar.gz` wie oben beschrieben in den Container bringen und
+den letzten Befehl mit `bash /root/kiosk/install.sh /root/kiosk-daten.tar.gz` beenden.

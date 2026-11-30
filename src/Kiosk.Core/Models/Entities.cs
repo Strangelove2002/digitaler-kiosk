@@ -1,0 +1,148 @@
+namespace Kiosk.Core.Models;
+
+public class User
+{
+    public int Id { get; set; }
+    public string Username { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string PasswordHash { get; set; } = "";
+    public UserRole Role { get; set; } = UserRole.Customer;
+    public bool IsLocked { get; set; }
+    public bool MustChangePassword { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public ThemePreference Theme { get; set; } = ThemePreference.System;
+    /// <summary>Zufälliger Dateiname des Profilbilds im Datenverzeichnis (nie öffentlich ausgeliefert).</summary>
+    public string? AvatarFile { get; set; }
+    /// <summary>Optionales Schuldenlimit. Ist es erreicht, sind keine neuen Bestellungen möglich.</summary>
+    public decimal? CreditLimit { get; set; }
+    public List<Order> Orders { get; set; } = new();
+}
+
+/// <summary>Zahlung oder Gutschrift eines Nutzers. Wird nie gelöscht, nur storniert (mit Begründung).</summary>
+public class Payment
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public decimal Amount { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public PaymentMethod Method { get; set; }
+    public string? Note { get; set; }
+    public string RecordedBy { get; set; } = "";
+    public bool IsReversed { get; set; }
+    public DateTime? ReversedAt { get; set; }
+    public string? ReversedBy { get; set; }
+    public string? ReversalReason { get; set; }
+}
+
+/// <summary>Welcher Teil einer Zahlung welchen offenen Posten (Bestellung oder Nachbelastung) begleicht.</summary>
+public class PaymentAllocation
+{
+    public int Id { get; set; }
+    public int PaymentId { get; set; }
+    public int? OrderId { get; set; }
+    public int? AdjustmentId { get; set; }
+    public decimal Amount { get; set; }
+}
+
+/// <summary>Nachbelastung (erhöht die Schulden) mit Pflicht-Begründung.</summary>
+public class DebtAdjustment
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public decimal Amount { get; set; }
+    public string Reason { get; set; } = "";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public string Actor { get; set; } = "";
+}
+
+public class Category
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public List<Article> Articles { get; set; } = new();
+}
+
+public class Article
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public int CategoryId { get; set; }
+    public Category? Category { get; set; }
+
+    public decimal Price { get; set; }            // regulärer Preis
+    public decimal? SalePrice { get; set; }       // Angebotspreis
+    public bool SaleActive { get; set; }          // Aktiv-Schalter
+    public DateTime? SaleStart { get; set; }      // optionaler Zeitraum (UTC)
+    public DateTime? SaleEnd { get; set; }
+
+    public bool IsActive { get; set; } = true;
+    public int Stock { get; set; }
+    public int MinStock { get; set; }
+
+    /// <summary>Optimistic Concurrency, verhindert gleichzeitiges Überschreiben.</summary>
+    public int Version { get; set; }
+
+    /// <summary>Gilt das Angebot zum Zeitpunkt <paramref name="utcNow"/>?</summary>
+    public bool IsOnSale(DateTime utcNow) =>
+        SaleActive && SalePrice is > 0 && SalePrice < Price
+        && (SaleStart is null || SaleStart <= utcNow)
+        && (SaleEnd is null || SaleEnd >= utcNow);
+
+    public decimal CurrentPrice(DateTime utcNow) => IsOnSale(utcNow) ? SalePrice!.Value : Price;
+
+    public bool IsLowStock => Stock <= MinStock;
+}
+
+public class StockMovement
+{
+    public int Id { get; set; }
+    public int ArticleId { get; set; }
+    public Article? Article { get; set; }
+    public MovementType Type { get; set; }
+    /// <summary>Vorzeichenbehaftete Änderung: +5 = Zugang, -2 = Abgang.</summary>
+    public int Quantity { get; set; }
+    public int StockAfter { get; set; }
+    public string? Note { get; set; }
+    public string Actor { get; set; } = "";
+    public int? OrderId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class Order
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public User? User { get; set; }
+    public OrderStatus Status { get; set; } = OrderStatus.Neu;
+    public decimal Total { get; set; }
+    public decimal DiscountTotal { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public List<OrderItem> Items { get; set; } = new();
+}
+
+public class OrderItem
+{
+    public int Id { get; set; }
+    public int OrderId { get; set; }
+    public int ArticleId { get; set; }
+    public string ArticleName { get; set; } = "";   // Snapshot
+    public int Quantity { get; set; }
+    public decimal RegularPrice { get; set; }       // Snapshot
+    public decimal UnitPrice { get; set; }          // tatsächlich berechnet
+    public decimal LineTotal => UnitPrice * Quantity;
+    public decimal LineDiscount => (RegularPrice - UnitPrice) * Quantity;
+}
+
+/// <summary>Lückenloses Vorgangsprotokoll. Wird nur angefügt, nie geändert oder gelöscht.</summary>
+public class AuditEntry
+{
+    public int Id { get; set; }
+    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
+    public string Actor { get; set; } = "";
+    public string Action { get; set; } = "";       // z. B. "Bestellung", "Einbuchung", "Preisänderung"
+    public int? ArticleId { get; set; }
+    public string? ArticleName { get; set; }
+    public int? Quantity { get; set; }
+    public decimal? Amount { get; set; }
+    public string? Details { get; set; }
+}

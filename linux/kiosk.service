@@ -1,0 +1,23 @@
+[Unit]
+Description=Digitaler Kiosk
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kiosk
+Group=kiosk
+WorkingDirectory=/opt/kiosk
+Environment=KIOSK_DATA_DIR=/var/lib/kiosk
+Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
+ExecStart=/opt/kiosk/Kiosk.Host
+Restart=on-failure
+RestartSec=5
+# Absicherung: der Dienst darf nur in seinen Datenordner schreiben
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/kiosk
+
+[Install]
+WantedBy=multi-user.target

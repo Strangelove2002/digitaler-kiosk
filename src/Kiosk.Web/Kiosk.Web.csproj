@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Kiosk.Data\Kiosk.Data.csproj" />
+    <!-- Bildverarbeitung für Profilbilder (MIT-Lizenz) -->
+    <PackageReference Include="SkiaSharp" Version="2.88.8" />
+    <!-- Linux-Variante der Bildbibliothek (für Betrieb in Proxmox/Debian), ohne Zusatzpakete -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="2.88.8" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Die Weboberfläche wird mit dem Programm ausgeliefert -->
+    <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
