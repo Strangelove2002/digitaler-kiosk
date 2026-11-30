@@ -49,7 +49,8 @@ public class StockService
         db.StockMovements.Add(new StockMovement
         {
             ArticleId = a.Id, Type = type, Quantity = delta, StockAfter = newStock,
-            Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(), Actor = actor
+            Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(), Actor = actor,
+            UnitCost = a.PurchasePrice
         });
 
         var action = type == MovementType.Inventurkorrektur ? "Inventurkorrektur" : delta > 0 ? "Einbuchung" : "Ausbuchung";

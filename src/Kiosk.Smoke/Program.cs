@@ -96,6 +96,8 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
     cmd.CommandText = """
         ALTER TABLE Users DROP COLUMN Theme; ALTER TABLE Users DROP COLUMN AvatarFile; ALTER TABLE Users DROP COLUMN CreditLimit;
         DROP TABLE PaymentAllocations; DROP TABLE Payments; DROP TABLE DebtAdjustments;
+        ALTER TABLE Articles DROP COLUMN PurchasePrice; ALTER TABLE OrderItems DROP COLUMN UnitCost;
+        ALTER TABLE StockMovements DROP COLUMN UnitCost; DROP TABLE PurchasePriceHistory; DROP TABLE Favorites;
         PRAGMA user_version = 0;
         """;
     await cmd.ExecuteNonQueryAsync();
@@ -117,6 +119,13 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
     Check("Migration: neue Spalten vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 3);
     cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('Payments','PaymentAllocations','DebtAdjustments')";
     Check("Migration: neue Tabellen für Zahlungen vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 3);
+    cmd.CommandText = """
+        SELECT (SELECT COUNT(*) FROM pragma_table_info('Articles') WHERE name = 'PurchasePrice')
+             + (SELECT COUNT(*) FROM pragma_table_info('OrderItems') WHERE name = 'UnitCost')
+             + (SELECT COUNT(*) FROM pragma_table_info('StockMovements') WHERE name = 'UnitCost')
+             + (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('PurchasePriceHistory','Favorites'))
+        """;
+    Check("Migration: Einkaufspreise und Favoriten vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 5);
     cmd.CommandText = "PRAGMA user_version";
     Check("Migration: Versionsnummer aktuell", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == SchemaMigrator.LatestVersion);
     cmd.CommandText = "SELECT COUNT(*) FROM Users WHERE Username = 'admin'";
@@ -232,12 +241,72 @@ Check("Alles als bezahlt markieren",
 Check("„Alles bezahlt“ ohne offenen Betrag wird abgelehnt", !(await debts.PayAllAsync(benId, PaymentMethod.Bar, null, "admin")).Ok);
 Check("Freier Betrag (Übertrag) eintragen", (await debts.AddChargeAsync(benId, 2.5m, "Übertrag alte Strichliste", "admin")).Ok && (await Acc()).Balance == 2.5m);
 
+
+// =====================================================================
+// Paket 3: Einkaufspreise und Gewinn-/Verlust-Auswertung (eigene Datenbank, damit die Zahlen exakt sind)
+// =====================================================================
+Console.WriteLine("\n--- Einkaufspreise und Auswertung ---");
+var repPath = Path.Combine(Path.GetTempPath(), $"kiosk-report-{Guid.NewGuid():N}.db");
+var repFactory = new KioskDbContextFactory(DatabaseBootstrapper.BuildOptions(repPath));
+await using (var db = repFactory.CreateDbContext()) await DatabaseBootstrapper.InitializeAsync(db, passwords);
+var rArticles = new ArticleService(repFactory);
+var rOrders = new OrderService(repFactory, options);
+var rStock = new StockService(repFactory, options);
+var rUsers = new UserService(repFactory, passwords);
+var reports = new ReportService(repFactory);
+var favs = new FavoriteService(repFactory);
+var rCat = (await rArticles.GetCategoriesAsync())[0].Id;
+
+Check("Einkaufspreis negativ wird abgelehnt", !(await rArticles.CreateAsync(new ArticleInput("X", rCat, 1m, 0, 0, -1m), "admin")).Ok);
+var chips = (await rArticles.CreateAsync(new ArticleInput("Chips", rCat, 2.00m, 0, 20, 1.20m), "admin")).Value!;
+var gum = (await rArticles.CreateAsync(new ArticleInput("Kaugummi", rCat, 1.00m, 0, 10), "admin")).Value!;
+var cleo = (await rUsers.CreateCustomerAsync("cleo", "Cleo", "admin")).Value!.User.Id;
+var dana = (await rUsers.CreateCustomerAsync("dana", "Dana", "admin")).Value!.User.Id;
+
+var r1 = (await rOrders.PlaceOrderAsync(cleo, new[] { new CartLine(chips.Id, 3) })).Value!;     // 6,00 / EK 3,60
+Check("Bestellposition merkt sich den Einkaufspreis", r1.Items[0].UnitCost == 1.20m);
+Check("Einkaufspreis ändern",
+    (await rArticles.UpdateAsync(chips.Id, new ArticleInput("Chips", rCat, 2.00m, 0, 0, 1.50m), "admin")).Ok);
+Check("Einkaufspreis-Historie hat 2 Einträge", (await rArticles.GetPurchaseHistoryAsync(chips.Id)).Count == 2);
+Check("Angebot unter Einkaufspreis ist erlaubt", (await rArticles.SetSaleAsync(chips.Id, 1.40m, true, null, null, "admin")).Ok);
+await rOrders.PlaceOrderAsync(cleo, new[] { new CartLine(chips.Id, 2) });                          // 2,80 / EK 3,00
+await rOrders.PlaceOrderAsync(dana, new[] { new CartLine(gum.Id, 1) });                            // 1,00 ohne EK
+var r4 = (await rOrders.PlaceOrderAsync(dana, new[] { new CartLine(chips.Id, 1) })).Value!;
+await rOrders.UpdateStatusAsync(r4.Id, OrderStatus.Storniert, "admin");                            // zählt nicht
+await rStock.BookAsync(chips.Id, MovementType.Schwund, 2, "Tüte geplatzt", "admin");               // 2 × 1,50 Abschreibung
+
+var rep = await reports.GetProfitReportAsync(DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1));
+Check("Auswertung: Umsatz 9,80 (Storno zählt nicht)", rep.Revenue == 9.80m && rep.Orders == 3 && rep.ItemsSold == 6);
+Check("Auswertung: Wareneinsatz 6,60 mit damaligem EK", rep.Cost == 6.60m);
+Check("Auswertung: Rohgewinn 2,20 und Marge 25 %", rep.GrossProfit == 2.20m && rep.MarginPercent == 25.0m);
+Check("Auswertung: Rabatte durch Angebote 1,20", rep.DiscountGiven == 1.20m);
+Check("Auswertung: Verlust unter Einkaufspreis 0,20", rep.LossBelowCost == 0.20m);
+Check("Auswertung: Abschreibung Schwund 3,00", rep.WriteOff == 3.00m);
+Check("Auswertung: Ergebnis -0,80", rep.NetResult == -0.80m);
+Check("Auswertung: 1 Stück ohne Einkaufspreis gemeldet", rep.ItemsWithoutCost == 1 && rep.Notes.Any(n => n.Contains("keinen Einkaufspreis")));
+Check("Auswertung: Chips mit negativer Marge erkannt",
+    rep.Calculation.Any(c => c.ArticleId == chips.Id && c.NegativeMargin && c.Margin == -0.10m));
+var chipsRow = rep.Articles.First(a => a.ArticleId == chips.Id);
+Check("Auswertung je Artikel: Chips 5 Stück, Rohgewinn 2,20", chipsRow.Quantity == 5 && chipsRow.GrossProfit == 2.20m && chipsRow.WriteOff == 3.00m);
+Check("Auswertung: Verlauf ergibt dieselbe Summe", rep.Buckets.Sum(b => b.Revenue) == rep.Revenue);
+Check("Bestseller: Chips vor Kaugummi", (await reports.GetBestsellerIdsAsync()).FirstOrDefault() == chips.Id);
+
+Check("Favorit setzen", await favs.SetAsync(cleo, gum.Id, true) && await favs.SetAsync(cleo, gum.Id, true));
+Check("Favoriten gelten nur für den eigenen Nutzer",
+    (await favs.ListAsync(cleo)).SequenceEqual(new[] { gum.Id }) && (await favs.ListAsync(dana)).Count == 0);
+Check("Favorit entfernen", await favs.SetAsync(cleo, gum.Id, false) && (await favs.ListAsync(cleo)).Count == 0);
+Check("Favorit für unbekannten Artikel abgelehnt", !await favs.SetAsync(cleo, 99999, true));
+SqliteConnection.ClearAllPools();
+foreach (var f in new[] { repPath, repPath + "-wal", repPath + "-shm" })
+    try { File.Delete(f); } catch { /* egal */ }
+
 // =====================================================================
 // Paket 1: Rechte und Upload über echte HTTP-Aufrufe
 // =====================================================================
 Console.WriteLine("\n--- Rechte und Upload (HTTP) ---");
 var avatarDir = Path.Combine(Path.GetTempPath(), $"kiosk-av-{Guid.NewGuid():N}");
-await using (var host = new KioskWebHost(articles, orders, users, stock, new AuditService(factory), new AvatarStore(avatarDir), new DebtService(factory)))
+await using (var host = new KioskWebHost(articles, orders, users, stock, new AuditService(factory), new AvatarStore(avatarDir), new DebtService(factory),
+    new ReportService(factory), new FavoriteService(factory)))
 {
     var started = await host.StartAsync(new ServerSettings { Port = 5199, LanAccess = false });
     Check("Testserver startet auf Port 5199" + (started.Ok ? "" : $" ({started.Error})"), started.Ok);
@@ -335,6 +404,25 @@ await using (var host = new KioskWebHost(articles, orders, users, stock, new Aud
         var payAll = await admin.PostAsJsonAsync($"/api/admin/debts/{benId}/pay-all", new { amount = 0, method = 0 });
         var benPaid = await benClient.GetFromJsonAsync<JsonElement>("/api/debts/me");
         Check("Alles bezahlt über HTTP", payAll.IsSuccessStatusCode && benPaid.GetProperty("balance").GetDecimal() == 0m);
+
+        // ---------- Paket 3 über HTTP ----------
+        Check("Rechte: Kunde bekommt 403 auf die Gewinnauswertung",
+            (await customer.GetAsync("/api/admin/reports/profit")).StatusCode == HttpStatusCode.Forbidden);
+        var profit = await admin.GetAsync("/api/admin/reports/profit");
+        var profitJson = await profit.Content.ReadFromJsonAsync<JsonElement>();
+        Check("Gewinnauswertung (HTTP) für Admin", profit.IsSuccessStatusCode && profitJson.TryGetProperty("grossProfit", out _));
+        var profitCsv = await admin.GetAsync("/api/admin/export/profit.csv");
+        Check("Export Gewinnauswertung als CSV", profitCsv.IsSuccessStatusCode
+            && (await profitCsv.Content.ReadAsStringAsync()).Contains("Rohgewinn"));
+        Check("Favorit über HTTP setzen",
+            (await customer.PutAsJsonAsync($"/api/favorites/{water.Id}", new { favorite = true })).IsSuccessStatusCode);
+        var annaFavs = await customer.GetFromJsonAsync<int[]>("/api/favorites");
+        var benFavs = await benClient.GetFromJsonAsync<int[]>("/api/favorites");
+        Check("Favoriten (HTTP) nur beim eigenen Konto", annaFavs!.Contains(water.Id) && !benFavs!.Contains(water.Id));
+        Check("Bestseller (HTTP) abrufbar", (await customer.GetAsync("/api/articles/bestsellers")).IsSuccessStatusCode);
+        var adminArticles = await admin.GetFromJsonAsync<JsonElement>("/api/admin/articles");
+        Check("Einkaufspreis nur in der Admin-Liste", adminArticles.EnumerateArray().All(a => a.TryGetProperty("purchasePrice", out _))
+            && (await customer.GetFromJsonAsync<JsonElement>("/api/articles")).EnumerateArray().All(a => !a.TryGetProperty("purchasePrice", out _)));
 
         await users.SetLockedAsync(userId, true, "test");
         Check("Gesperrter Kunde verliert sofort den Zugang", (await customer.GetAsync("/api/me")).StatusCode == HttpStatusCode.Unauthorized);

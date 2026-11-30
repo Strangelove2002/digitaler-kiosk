@@ -79,6 +79,9 @@ public class Article
     public int Stock { get; set; }
     public int MinStock { get; set; }
 
+    /// <summary>Aktueller Einkaufspreis je Stück (optional). Änderungen stehen in der Einkaufspreis-Historie.</summary>
+    public decimal? PurchasePrice { get; set; }
+
     /// <summary>Optimistic Concurrency, verhindert gleichzeitiges Überschreiben.</summary>
     public int Version { get; set; }
 
@@ -106,6 +109,27 @@ public class StockMovement
     public string Actor { get; set; } = "";
     public int? OrderId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    /// <summary>Einkaufspreis je Stück zum Buchungszeitpunkt (für Abschreibungen bei Schwund/Inventur).</summary>
+    public decimal? UnitCost { get; set; }
+}
+
+/// <summary>Ein Eintrag der Einkaufspreis-Historie: ab wann welcher Einkaufspreis galt.</summary>
+public class PurchasePriceChange
+{
+    public int Id { get; set; }
+    public int ArticleId { get; set; }
+    /// <summary>null = Einkaufspreis wurde entfernt.</summary>
+    public decimal? Price { get; set; }
+    public DateTime ValidFrom { get; set; } = DateTime.UtcNow;
+    public string Actor { get; set; } = "";
+}
+
+/// <summary>Favorit eines Nutzers.</summary>
+public class Favorite
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public int ArticleId { get; set; }
 }
 
 public class Order
@@ -129,6 +153,7 @@ public class OrderItem
     public int Quantity { get; set; }
     public decimal RegularPrice { get; set; }       // Snapshot
     public decimal UnitPrice { get; set; }          // tatsächlich berechnet
+    public decimal? UnitCost { get; set; }          // Einkaufspreis zum Verkaufszeitpunkt (Snapshot)
     public decimal LineTotal => UnitPrice * Quantity;
     public decimal LineDiscount => (RegularPrice - UnitPrice) * Quantity;
 }

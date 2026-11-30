@@ -9,7 +9,8 @@ const STATUS = { Neu: ['Neu', 0], InBearbeitung: ['In Bearbeitung', 1], Erledigt
 
 const state = {
   me: null, view: 'catalog', items: [], categories: [], known: new Map(),
-  cart: new Map(), filter: { search: '', category: '', sale: false }
+  cart: new Map(), filter: { search: '', category: '', sale: false, fav: false, best: false },
+  favs: new Set(), best: []
 };
 
 // ---------- Darstellung (Hell / Dunkel / System) ----------
@@ -235,14 +236,20 @@ function updateBadge() {
 
 // ---------- Katalog ----------
 async function loadCatalog() {
-  const all = await api('/articles');
+  const [all, favs, best] = await Promise.all([
+    api('/articles'), api('/favorites').catch(() => []), api('/articles/bestsellers').catch(() => [])]);
   state.known = new Map(all.map((a) => [a.id, a]));
+  state.favs = new Set(favs);
+  state.best = best;
   const f = state.filter, term = f.search.trim().toLocaleLowerCase('de');
   const items = all.filter((a) =>
     (!term || a.name.toLocaleLowerCase('de').includes(term)) &&
     (!f.category || String(a.categoryId) === String(f.category)) &&
-    (!f.sale || a.onSale));
-  items.sort((a, b) => (b.onSale - a.onSale) || a.name.localeCompare(b.name, 'de'));
+    (!f.sale || a.onSale) &&
+    (!f.fav || state.favs.has(a.id)) &&
+    (!f.best || state.best.includes(a.id)));
+  if (f.best) items.sort((a, b) => state.best.indexOf(a.id) - state.best.indexOf(b.id));
+  else items.sort((a, b) => (b.onSale - a.onSale) || a.name.localeCompare(b.name, 'de'));
   state.items = items;
 }
 
@@ -256,12 +263,12 @@ function viewCatalog() {
     }, 250)
   });
   $('main').replaceChildren(
-    h('div', { class: 'toolbar' }, search), h('div', { class: 'chips', id: 'chips' }), h('div', { class: 'grid', id: 'grid' }));
+    h('div', { class: 'toolbar' }, search), h('div', { class: 'chips', id: 'chips' }), h('div', { id: 'grid' }));
   renderChips(); renderGrid();
 }
 
 async function setFilter(p) {
-  Object.assign(state.filter, p);
+  Object.assign(state.filter, { category: '', sale: false, fav: false, best: false }, p);
   try { await loadCatalog(); } catch (e) { return report(e); }
   renderChips(); renderGrid();
 }
@@ -271,31 +278,72 @@ function renderChips() {
   const chip = (label, active, on) =>
     h('button', { class: 'chip' + (active ? ' active' : ''), type: 'button', onclick: on }, label);
   $('chips').replaceChildren(
-    chip('Alle', !f.category && !f.sale, () => setFilter({ category: '', sale: false })),
-    chip('🔥 Angebote', f.sale, () => setFilter({ category: '', sale: true })),
+    chip('Alle', !f.category && !f.sale && !f.fav && !f.best, () => setFilter({})),
+    chip('🔥 Angebote', f.sale, () => setFilter({ sale: true })),
+    chip('🏆 Beliebt', f.best, () => setFilter({ best: true })),
+    chip('❤️ Favoriten', f.fav, () => setFilter({ fav: true })),
     ...state.categories.map((c) =>
-      chip(c.name, !f.sale && String(f.category) === String(c.id), () => setFilter({ category: String(c.id), sale: false }))));
+      chip(c.name, String(f.category) === String(c.id), () => setFilter({ category: String(c.id) }))));
 }
 
 function renderGrid() {
   const grid = $('grid'); if (!grid) return;
-  if (!state.items.length) { grid.replaceChildren(h('p', { class: 'muted' }, 'Keine Artikel gefunden.')); return; }
-  grid.replaceChildren(...state.items.map(card));
+  const f = state.filter;
+  if (!state.items.length) {
+    grid.replaceChildren(h('p', { class: 'muted' }, f.fav
+      ? 'Noch keine Favoriten. Tippe bei einem Artikel auf das ♡.'
+      : f.best ? 'Noch keine Bestseller in den letzten 30 Tagen.' : 'Keine Artikel gefunden.'));
+    return;
+  }
+  // Hervorgehobene Bereiche erst ab etwas mehr Auswahl, sonst doppeln sich die Karten nur
+  const isHome = !f.search.trim() && !f.category && !f.sale && !f.fav && !f.best && state.items.length > 6;
+  if (!isHome) { grid.replaceChildren(h('div', { class: 'grid' }, state.items.map(card))); return; }
+
+  // Startseite: Angebote und Bestseller hervorheben, darunter alle Artikel
+  const offers = state.items.filter((a) => a.onSale && a.stock > 0);
+  const popular = state.best.map((id) => state.known.get(id)).filter((a) => a && a.stock > 0 && !a.onSale).slice(0, 4);
+  const section = (title, items) => items.length > 0 && h('section', { class: 'shopsection' },
+    title && h('h2', { class: 'sectiontitle' }, title), h('div', { class: 'grid' }, items.map(card)));
+  grid.replaceChildren(...[
+    section('🔥 Aktuelle Angebote', offers),
+    section('🏆 Beliebt bei anderen', popular),
+    section(offers.length || popular.length ? 'Alle Artikel' : '', state.items)
+  ].filter(Boolean));
+}
+
+async function toggleFav(a) {
+  const on = !state.favs.has(a.id);
+  if (on) state.favs.add(a.id); else state.favs.delete(a.id);
+  renderGrid();
+  try {
+    await api(`/favorites/${a.id}`, 'PUT', { favorite: on });
+    toast(on ? `${a.name} ist jetzt ein Favorit` : `${a.name} aus den Favoriten entfernt`);
+    if (state.filter.fav) { await loadCatalog(); renderGrid(); }
+  } catch (e) {
+    if (on) state.favs.delete(a.id); else state.favs.add(a.id);
+    renderGrid(); report(e);
+  }
 }
 
 function card(a) {
   const left = a.stock - (state.cart.get(a.id) || 0);
   const pct = a.onSale ? Math.round((1 - a.salePrice / a.price) * 100) : 0;
   const stockCls = a.stock <= 0 ? 'out' : a.stock <= 3 ? 'low' : '';
+  const fav = state.favs.has(a.id);
   return h('article', { class: 'card' + (a.onSale ? ' sale' : '') + (a.stock <= 0 ? ' soldout' : '') },
+    h('button', {
+      class: 'favbtn' + (fav ? ' on' : ''), type: 'button', 'aria-pressed': String(fav),
+      'aria-label': fav ? `${a.name} aus den Favoriten entfernen` : `${a.name} zu den Favoriten`,
+      title: fav ? 'Favorit entfernen' : 'Als Favorit merken', onclick: () => toggleFav(a)
+    }, fav ? '❤️' : '♡'),
     a.onSale && h('span', { class: 'badge' }, `−${pct} %`),
-    h('div', { class: 'cat' }, a.categoryName),
+    h('div', { class: 'cat' }, a.categoryName, state.best.includes(a.id) && h('span', { class: 'besttag' }, '🏆 Beliebt')),
     h('h3', {}, a.name),
     h('div', { class: 'price' },
       a.onSale
         ? [h('span', { class: 'now' }, eur.format(a.salePrice)), h('s', { class: 'old' }, eur.format(a.price))]
         : h('span', { class: 'now' }, eur.format(a.price))),
-    h('div', { class: 'stock ' + stockCls }, a.stock <= 0 ? 'Ausverkauft' : `Verfügbar: ${a.stock}`),
+    h('div', { class: 'stock ' + stockCls }, a.stock <= 0 ? 'Ausverkauft' : a.stock <= 3 ? `Nur noch ${a.stock} verfügbar` : `Verfügbar: ${a.stock}`),
     a.onSale && a.saleEnd && h('div', { class: 'until' }, `Angebot bis ${new Date(a.saleEnd).toLocaleDateString('de-DE')}`),
     h('button', { class: 'btn primary', type: 'button', disabled: left <= 0, onclick: () => addToCart(a) },
       a.stock <= 0 ? 'Ausverkauft' : left <= 0 ? 'Maximal im Warenkorb' : 'In den Warenkorb'));
@@ -408,7 +456,27 @@ function orderCard(o) {
     h('ul', { class: 'items' }, o.items.map((i) =>
       h('li', {}, h('span', {}, `${i.quantity} × ${i.name}`), h('span', {}, eur.format(i.lineTotal))))),
     h('div', { class: 'sum' }, h('span', {}, 'Gesamt'), h('span', {}, eur.format(o.total))),
-    o.discountTotal > 0 && h('div', { class: 'saved' }, `Gespart: ${eur.format(o.discountTotal)}`));
+    o.discountTotal > 0 && h('div', { class: 'saved' }, `Gespart: ${eur.format(o.discountTotal)}`),
+    o.items.length > 0 && h('div', { class: 'actions' },
+      h('button', { class: 'btn', type: 'button', onclick: () => reorder(o) }, '🔁 Nochmal bestellen')));
+}
+
+// Legt die Artikel einer früheren Bestellung erneut in den Warenkorb (soweit verfügbar)
+async function reorder(o) {
+  try { await refreshKnown(); } catch (e) { return report(e); }
+  let added = 0;
+  const missing = [];
+  for (const i of o.items) {
+    const a = state.known.get(i.articleId);
+    const free = a ? a.stock - (state.cart.get(a.id) || 0) : 0;
+    const qty = Math.min(i.quantity, Math.max(free, 0));
+    if (qty > 0) { state.cart.set(a.id, (state.cart.get(a.id) || 0) + qty); added += qty; }
+    if (qty < i.quantity) missing.push(i.name);
+  }
+  updateBadge();
+  if (!added) { toast('Diese Artikel sind gerade nicht verfügbar.'); return; }
+  toast(missing.length ? `Im Warenkorb. Nicht (vollständig) verfügbar: ${missing.join(', ')}` : 'Alles wieder im Warenkorb.');
+  show('cart');
 }
 
 // ---------- Offene Zahlungen (nur das eigene Konto) ----------

@@ -17,6 +17,8 @@ public class KioskDbContext : DbContext
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<PaymentAllocation> PaymentAllocations => Set<PaymentAllocation>();
     public DbSet<DebtAdjustment> DebtAdjustments => Set<DebtAdjustment>();
+    public DbSet<PurchasePriceChange> PurchasePriceHistory => Set<PurchasePriceChange>();
+    public DbSet<Favorite> Favorites => Set<Favorite>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -47,6 +49,7 @@ public class KioskDbContext : DbContext
             e.Property(x => x.Name).HasMaxLength(128).IsRequired();
             e.Property(x => x.Price).HasConversion(cents);
             e.Property(x => x.SalePrice).HasConversion(centsNullable);
+            e.Property(x => x.PurchasePrice).HasConversion(centsNullable);
             e.Property(x => x.Version).IsConcurrencyToken();
             e.Ignore(x => x.IsLowStock);
             e.HasOne(x => x.Category).WithMany(c => c.Articles).HasForeignKey(x => x.CategoryId)
@@ -56,6 +59,7 @@ public class KioskDbContext : DbContext
         b.Entity<StockMovement>(e =>
         {
             e.HasIndex(x => x.CreatedAt);
+            e.Property(x => x.UnitCost).HasConversion(centsNullable);
             e.HasOne(x => x.Article).WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -71,9 +75,25 @@ public class KioskDbContext : DbContext
         {
             e.Property(x => x.RegularPrice).HasConversion(cents);
             e.Property(x => x.UnitPrice).HasConversion(cents);
+            e.Property(x => x.UnitCost).HasConversion(centsNullable);
             e.Ignore(x => x.LineTotal);
             e.Ignore(x => x.LineDiscount);
             e.HasOne<Order>().WithMany(o => o.Items).HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<PurchasePriceChange>(e =>
+        {
+            e.ToTable("PurchasePriceHistory");
+            e.Property(x => x.Price).HasConversion(centsNullable);
+            e.HasIndex(x => new { x.ArticleId, x.ValidFrom });
+            e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<Favorite>(e =>
+        {
+            e.HasIndex(x => new { x.UserId, x.ArticleId }).IsUnique();
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<Payment>(e =>

@@ -196,3 +196,31 @@ Im Container (als root) installieren oder aktualisieren – derselbe Befehl:
 
 Daten vom Windows-PC zusätzlich übernehmen: `kiosk-daten.tar.gz` wie oben beschrieben in den Container bringen und
 den letzten Befehl mit `bash /root/kiosk/install.sh /root/kiosk-daten.tar.gz` beenden.
+
+## Erweiterung Paket 3: Einkaufspreise, Auswertung, Shop-Extras
+
+**Einkaufspreise:** Beim Artikel optional hinterlegen (Admin → Artikel → Bearbeiten). Jede Änderung wird mit Datum
+in der Einkaufspreis-Historie gespeichert. Jede Bestellposition merkt sich den Einkaufspreis zum Verkaufszeitpunkt,
+Lagerbuchungen (z. B. Schwund) ebenfalls. Spätere Preisänderungen verfälschen alte Auswertungen also nicht.
+Die Artikelliste zeigt EK und aktuelle Marge; Angebote unter dem Einkaufspreis werden beim Anlegen gewarnt.
+
+**Auswertung** (Admin → Auswertung): Zeitraum Heute/Woche/Monat/30 Tage/Jahr oder frei, Verlauf in Tagen/Wochen/Monaten.
+- Umsatz, Wareneinsatz, Rohgewinn und Marge, Rabatte durch Angebote, Verlust durch Verkauf unter Einkaufspreis,
+  Abschreibungen (Schwund, Eigenverbrauch, Inventurdifferenz zum Einkaufspreis) und Ergebnis.
+- Diagramme: Verlauf (Umsatz und Rohgewinn), Top 5 und Flop 5 nach Rohgewinn; Tabellen je Artikel und aktuelle Kalkulation.
+- Hinweise bei negativer Marge, fehlenden Einkaufspreisen und manuellen Verkaufsbuchungen.
+- Export als CSV für Excel, Druckansicht.
+- Stornierte Bestellungen zählen nicht. Verkäufe ohne hinterlegten Einkaufspreis zählen zum Umsatz, aber nicht zum Rohgewinn.
+
+**Shop:** Favoriten (♡ auf der Karte, Filter „Favoriten“), Filter „Beliebt“ (meistverkauft der letzten 30 Tage),
+auf der Startseite Bereiche „Aktuelle Angebote“ und „Beliebt bei anderen“ (ab 7 Artikeln), Hinweis „Nur noch X verfügbar“,
+„Nochmal bestellen“ bei früheren Bestellungen.
+
+**Zeitzone:** Auswertungen und Exporte verwenden deutsche Zeit (Europe/Berlin), auch wenn der Server in UTC läuft.
+Änderbar mit der Umgebungsvariablen `KIOSK_TIMEZONE`.
+
+**Migration:** Version 3 ergänzt `Articles.PurchasePrice`, `OrderItems.UnitCost`, `StockMovements.UnitCost` sowie die
+Tabellen `PurchasePriceHistory` und `Favorites`. Ältere Bestellungen haben keinen Einkaufspreis.
+
+**Automatischer Test:** Jeder Pull Request wird auf GitHub gebaut, mit dem kompletten Selbsttest geprüft und probehalber
+als Linux-Paket erstellt (Reiter „Actions“, Workflow „Test“).

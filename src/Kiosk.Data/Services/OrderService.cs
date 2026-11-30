@@ -85,7 +85,7 @@ public class OrderService
             var item = new OrderItem
             {
                 ArticleId = a.Id, ArticleName = a.Name, Quantity = l.Quantity,
-                RegularPrice = a.Price, UnitPrice = a.CurrentPrice(now)
+                RegularPrice = a.Price, UnitPrice = a.CurrentPrice(now), UnitCost = a.PurchasePrice
             };
             order.Items.Add(item);
             moves.Add((a, l.Quantity, item));
@@ -116,7 +116,7 @@ public class OrderService
         {
             db.StockMovements.Add(new StockMovement
             {
-                ArticleId = a.Id, Type = MovementType.Verkauf, Quantity = -qty, StockAfter = a.Stock,
+                ArticleId = a.Id, Type = MovementType.Verkauf, Quantity = -qty, StockAfter = a.Stock, UnitCost = item.UnitCost,
                 Note = $"Bestellung #{order.Id}{origin}", Actor = actor, OrderId = order.Id
             });
             Audit.Add(db, actor, onBehalfOf is null ? "Bestellung" : "Entnahme eingetragen", a, qty, item.LineTotal,
@@ -151,7 +151,8 @@ public class OrderService
                 db.StockMovements.Add(new StockMovement
                 {
                     ArticleId = a.Id, Type = MovementType.Stornierung, Quantity = item.Quantity,
-                    StockAfter = a.Stock, Note = $"Storno Bestellung #{order.Id}", Actor = actor, OrderId = order.Id
+                    StockAfter = a.Stock, Note = $"Storno Bestellung #{order.Id}", Actor = actor, OrderId = order.Id,
+                    UnitCost = item.UnitCost
                 });
                 Audit.Add(db, actor, "Einbuchung", a, item.Quantity, null, $"Storno Bestellung #{order.Id}");
             }

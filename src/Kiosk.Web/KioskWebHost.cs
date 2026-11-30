@@ -20,11 +20,16 @@ public sealed class KioskWebHost : IAsyncDisposable
     private readonly AuditService _audit;
     private readonly AvatarStore _avatars;
     private readonly DebtService _debts;
+    private readonly ReportService _reports;
+    private readonly FavoriteService _favorites;
     private WebApplication? _app;
 
     public KioskWebHost(ArticleService articles, OrderService orders, UserService users,
-        StockService stock, AuditService audit, AvatarStore avatars, DebtService debts)
+        StockService stock, AuditService audit, AvatarStore avatars, DebtService debts,
+        ReportService reports, FavoriteService favorites)
     {
+        _reports = reports;
+        _favorites = favorites;
         _debts = debts;
         _avatars = avatars;
         _articles = articles;
@@ -75,6 +80,8 @@ public sealed class KioskWebHost : IAsyncDisposable
         builder.Services.AddSingleton(_audit);
         builder.Services.AddSingleton(_avatars);
         builder.Services.AddSingleton(_debts);
+        builder.Services.AddSingleton(_reports);
+        builder.Services.AddSingleton(_favorites);
 
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
         {
@@ -138,6 +145,7 @@ public sealed class KioskWebHost : IAsyncDisposable
         AdminEndpoints.Map(app);
         SettingsEndpoints.Map(app);
         DebtEndpoints.Map(app);
+        ReportEndpoints.Map(app);
 
         try
         {

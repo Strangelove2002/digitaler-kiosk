@@ -228,3 +228,47 @@ details.panel[open] summary { margin-bottom: .8rem; }
 .entryrow .qtyfield { width: 100px; }
 .entrylist { margin-top: .8rem; border-top: 1px solid var(--line); padding-top: .4rem; }
 .entrylist li { align-items: center; }
+
+/* ---------- Auswertung und Diagramme ---------- */
+:root { --c1: #3b5bdb; --c2: #0ca678; }
+:root[data-theme="dark"] { --c1: #7b93ff; --c2: #12b886; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --c1: #7b93ff; --c2: #12b886; } }
+.chartwrap { position: relative; margin-top: .4rem; }
+.chart { display: block; width: 100%; height: auto; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .axis { stroke: var(--muted); stroke-width: 1; }
+.chart .tick { fill: var(--muted); font-size: 11px; font-family: inherit; }
+.chart .tick.name { fill: var(--text); font-size: 12px; }
+.chart .tick.val { fill: var(--text); font-size: 12px; font-weight: 600; }
+.chart .s1 { fill: var(--c1); }
+.chart .s2 { fill: var(--c2); }
+.chart .negbar { fill: var(--sale); }
+.chart .hit { fill: transparent; cursor: default; }
+.chart .hit:hover { fill: var(--text); fill-opacity: .06; }
+.legend { display: flex; gap: 1rem; font-size: .85rem; color: var(--text); margin-bottom: .2rem; }
+.legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: .4rem; vertical-align: -1px; }
+.legend .sw.s1 { background: var(--c1); } .legend .sw.s2 { background: var(--c2); }
+#ctip { position: fixed; z-index: 60; display: none; pointer-events: none; max-width: 260px; padding: .45rem .65rem;
+        font-size: .82rem; line-height: 1.4; white-space: pre-line; color: var(--bg); background: var(--text); border-radius: 8px; }
+.kpi .minus, .minus { color: var(--sale); }
+.tbl tr.negrow td { background: var(--sale-bg); }
+.history { margin-top: .6rem; }
+.history summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+@media print { #ctip { display: none !important; } }
+
+/* ---------- Shop: Favoriten, Bestseller, Startseite ---------- */
+.card .favbtn { position: absolute; top: .55rem; right: .55rem; width: 2rem; height: 2rem; display: grid; place-items: center;
+                font-size: 1.05rem; line-height: 1; color: var(--muted); background: var(--card); border: 1px solid var(--line);
+                border-radius: 50%; cursor: pointer; }
+.card .favbtn:hover { border-color: var(--sale); color: var(--sale); }
+.card .favbtn.on { border-color: var(--sale); }
+.card .favbtn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.card .badge { right: 3rem; }
+.card .cat { padding-right: 2.4rem; }
+.card.sale .cat { padding-right: 6.2rem; }
+.besttag { margin-left: .4rem; text-transform: none; letter-spacing: 0; color: var(--warn); font-weight: 600; }
+.shopsection + .shopsection { margin-top: 1.6rem; }
+.sectiontitle { font-size: 1.1rem; margin: 0 0 .7rem; }
+/* Raster-Elemente dürfen schmaler werden als ihr Inhalt (Tabellen scrollen dann in ihrem Kasten) */
+.stack > *, .cols2 > *, .settings > *, .kpis > * { min-width: 0; }
+.besttag { white-space: nowrap; }
