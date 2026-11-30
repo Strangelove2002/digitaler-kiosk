@@ -272,3 +272,35 @@ details.panel[open] summary { margin-bottom: .8rem; }
 /* Raster-Elemente dürfen schmaler werden als ihr Inhalt (Tabellen scrollen dann in ihrem Kasten) */
 .stack > *, .cols2 > *, .settings > *, .kpis > * { min-width: 0; }
 .besttag { white-space: nowrap; }
+
+/* ---------- Paket 4: Rollen, Lieferanten, Version, Pong ---------- */
+.tag.owner { background: #fff3bf; color: #8a5a00; font-weight: 600; }
+.tag.admin { color: var(--primary); border-color: var(--primary); }
+.tag.supplier { color: var(--ok); }
+:root[data-theme="dark"] .tag.owner { background: #3d3214; color: #ffd43b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tag.owner { background: #3d3214; color: #ffd43b; } }
+.num.warn, .kpi .warn { color: var(--warn); } .kpi .ok { color: var(--ok); }
+.navcount { display: inline-block; margin-left: .4rem; min-width: 1.4em; padding: 0 .4em; border-radius: 999px;
+            background: var(--warn); color: #fff; font-size: .75rem; font-weight: 700; text-align: center; }
+.reqcard .note, .suparticle .note { font-style: italic; color: var(--muted); }
+.reqcard .actions, .suparticle .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.supgrid { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.supgrid > * { min-width: 0; }
+.suparticle { display: flex; flex-direction: column; gap: .5rem; }
+.supprice { display: flex; flex-direction: column; align-items: flex-end; white-space: nowrap; }
+.supform:empty { display: none; }
+details.panel > summary { cursor: pointer; font-weight: 600; }
+details.panel[open] > summary { margin-bottom: .6rem; }
+
+.versionbtn { font: inherit; font-size: .78rem; color: var(--muted); background: none; border: 0; padding: .3rem 0 0;
+              cursor: pointer; text-align: left; user-select: none; -webkit-user-select: none; }
+.versionbtn:hover { color: var(--text); }
+
+.pong { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 1rem;
+        background: rgba(0, 0, 0, .6); }
+.pongbox { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius);
+           padding: .8rem 1rem 1rem; width: min(840px, 100%); }
+.ponghead { display: flex; justify-content: space-between; align-items: center; margin-bottom: .4rem; }
+.pong canvas { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line);
+               touch-action: none; cursor: none; }
+.pongstatus { margin: .5rem 0 0; text-align: center; }

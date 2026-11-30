@@ -22,12 +22,14 @@ public sealed class KioskWebHost : IAsyncDisposable
     private readonly DebtService _debts;
     private readonly ReportService _reports;
     private readonly FavoriteService _favorites;
+    private readonly SupplierService _suppliers;
     private WebApplication? _app;
 
     public KioskWebHost(ArticleService articles, OrderService orders, UserService users,
         StockService stock, AuditService audit, AvatarStore avatars, DebtService debts,
-        ReportService reports, FavoriteService favorites)
+        ReportService reports, FavoriteService favorites, SupplierService suppliers)
     {
+        _suppliers = suppliers;
         _reports = reports;
         _favorites = favorites;
         _debts = debts;
@@ -82,6 +84,7 @@ public sealed class KioskWebHost : IAsyncDisposable
         builder.Services.AddSingleton(_debts);
         builder.Services.AddSingleton(_reports);
         builder.Services.AddSingleton(_favorites);
+        builder.Services.AddSingleton(_suppliers);
 
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
         {
@@ -104,6 +107,9 @@ public sealed class KioskWebHost : IAsyncDisposable
 
                 var stale = user is not null && user.MustChangePassword
                             && ApiEndpoints.ClaimValue(c.Principal, ApiEndpoints.MustChangeClaim) != "1";
+                // Rolle geändert (z. B. Admin-Rechte entzogen): sofort neu anmelden, damit alte Rechte nicht weitergelten
+                if (user is not null && ApiEndpoints.ClaimValue(c.Principal, ClaimTypes.Role) != user.Role.ToString())
+                    stale = true;
                 if (user is null || user.IsLocked || stale)
                 {
                     c.RejectPrincipal();
@@ -146,6 +152,7 @@ public sealed class KioskWebHost : IAsyncDisposable
         SettingsEndpoints.Map(app);
         DebtEndpoints.Map(app);
         ReportEndpoints.Map(app);
+        SupplierEndpoints.Map(app);
 
         try
         {

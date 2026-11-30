@@ -98,6 +98,8 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
         DROP TABLE PaymentAllocations; DROP TABLE Payments; DROP TABLE DebtAdjustments;
         ALTER TABLE Articles DROP COLUMN PurchasePrice; ALTER TABLE OrderItems DROP COLUMN UnitCost;
         ALTER TABLE StockMovements DROP COLUMN UnitCost; DROP TABLE PurchasePriceHistory; DROP TABLE Favorites;
+        DROP TABLE SupplierPayables; DROP TABLE SupplierRequests;
+        ALTER TABLE Users DROP COLUMN IsOwner; ALTER TABLE Users DROP COLUMN IsSupplier;
         PRAGMA user_version = 0;
         """;
     await cmd.ExecuteNonQueryAsync();
@@ -126,6 +128,14 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
              + (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('PurchasePriceHistory','Favorites'))
         """;
     Check("Migration: Einkaufspreise und Favoriten vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 5);
+    cmd.CommandText = """
+        SELECT (SELECT COUNT(*) FROM pragma_table_info('Users') WHERE name IN ('IsOwner','IsSupplier'))
+             + (SELECT COUNT(*) FROM pragma_table_info('Articles') WHERE name = 'SupplierId')
+             + (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('SupplierRequests','SupplierPayables'))
+        """;
+    Check("Migration: Lieferanten-Spalten und -Tabellen vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 5);
+    cmd.CommandText = "SELECT COUNT(*) FROM Users WHERE IsOwner = 1 AND Role = 1";
+    Check("Migration: bestehender Admin wird Inhaber", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 1);
     cmd.CommandText = "PRAGMA user_version";
     Check("Migration: Versionsnummer aktuell", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == SchemaMigrator.LatestVersion);
     cmd.CommandText = "SELECT COUNT(*) FROM Users WHERE Username = 'admin'";
@@ -301,12 +311,111 @@ foreach (var f in new[] { repPath, repPath + "-wal", repPath + "-shm" })
     try { File.Delete(f); } catch { /* egal */ }
 
 // =====================================================================
+// Paket 4: Rollen (Inhaber / Admin) und Lieferanten (eigene Datenbank)
+// =====================================================================
+Console.WriteLine("\n--- Rollen und Lieferanten ---");
+var supPath = Path.Combine(Path.GetTempPath(), $"kiosk-sup-{Guid.NewGuid():N}.db");
+var supFactory = new KioskDbContextFactory(DatabaseBootstrapper.BuildOptions(supPath));
+await using (var db = supFactory.CreateDbContext()) await DatabaseBootstrapper.InitializeAsync(db, passwords);
+var sArticles = new ArticleService(supFactory);
+var sStock = new StockService(supFactory, options);
+var sUsers = new UserService(supFactory, passwords);
+var sup = new SupplierService(supFactory, sArticles, sStock);
+var sCat = (await sArticles.GetCategoriesAsync())[0].Id;
+
+var owner = (await sUsers.ListAsync(UserRole.Admin)).Single();
+Check("Rollen: Erst-Admin ist Inhaber", owner.IsOwner);
+var eva = (await sUsers.CreateCustomerAsync("eva", "Eva", "admin")).Value!.User.Id;
+var finn = (await sUsers.CreateCustomerAsync("finn", "Finn", "admin")).Value!.User.Id;
+Check("Rollen: Kunde kann keine Admin-Rechte vergeben", !(await sUsers.SetAdminAsync(eva, finn, true)).Ok);
+Check("Rollen: Inhaber macht Eva zum Admin",
+    (await sUsers.SetAdminAsync(owner.Id, eva, true)).Ok && (await sUsers.GetAsync(eva))!.Role == UserRole.Admin);
+Check("Rollen: Admin Eva macht Finn zum Admin", (await sUsers.SetAdminAsync(eva, finn, true)).Ok);
+Check("Rollen: Admin Eva kann Finn die Rechte nicht entziehen",
+    !(await sUsers.SetAdminAsync(eva, finn, false)).Ok && (await sUsers.GetAsync(finn))!.Role == UserRole.Admin);
+Check("Rollen: niemand kann dem Inhaber die Rechte entziehen",
+    !(await sUsers.SetAdminAsync(eva, owner.Id, false)).Ok && !(await sUsers.SetAdminAsync(owner.Id, owner.Id, false)).Ok);
+Check("Rollen: Inhaber kann nicht gesperrt werden", !(await sUsers.SetLockedAsync(owner.Id, true, "eva")).Ok);
+Check("Rollen: Admin darf Inhaber und andere Admins nicht verwalten",
+    !(await sUsers.CanManageAsync(eva, owner.Id)).Ok && !(await sUsers.CanManageAsync(eva, finn)).Ok);
+Check("Rollen: Inhaber darf Admins verwalten", (await sUsers.CanManageAsync(owner.Id, finn)).Ok);
+Check("Rollen: Inhaber entzieht Finn die Admin-Rechte",
+    (await sUsers.SetAdminAsync(owner.Id, finn, false)).Ok && (await sUsers.GetAsync(finn))!.Role == UserRole.Customer);
+
+var lea = (await sUsers.CreateCustomerAsync("lea", "Lea", "admin")).Value!.User.Id;
+var max = (await sUsers.CreateCustomerAsync("max", "Max", "admin")).Value!.User.Id;
+SupplierRequestInput NewArt(string name, decimal cost, decimal vk, int qty) =>
+    new(SupplierRequestType.NewArticle, null, name, sCat, vk, cost, qty, null);
+Check("Lieferant: ohne Freischaltung keine Meldung", !(await sup.SubmitAsync(lea, NewArt("Mate", 1.10m, 2.00m, 24))).Ok);
+await sUsers.SetSupplierAsync(lea, true, "admin");
+await sUsers.SetSupplierAsync(max, true, "admin");
+var nr = await sup.SubmitAsync(lea, NewArt("Mate", 1.10m, 2.00m, 24));
+Check("Lieferant: neuen Artikel vorschlagen", nr.Ok);
+Check("… ohne Genehmigung nicht im Shop", !(await sArticles.ListAsync()).Any(a => a.Name == "Mate"));
+Check("… gleiche Meldung doppelt wird abgelehnt", !(await sup.SubmitAsync(lea, NewArt("Mate", 1.10m, 2.00m, 24))).Ok);
+Check("… ohne Einkaufspreis abgelehnt", !(await sup.SubmitAsync(lea, NewArt("Cola", 0m, 2.00m, 1))).Ok);
+Check("Genehmigen (VK auf 2,20 angepasst)", (await sup.ApproveAsync(nr.Value!.Id, new ApprovalInput(2.20m, null, null, 3, "willkommen"), "admin")).Ok);
+var mate = (await sArticles.ListAsync()).Single(a => a.Name == "Mate");
+Check("… Artikel aktiv, Lieferant Lea, Bestand 24, VK 2,20, EK 1,10",
+    mate.IsActive && mate.SupplierId == lea && mate.Stock == 24 && mate.Price == 2.20m && mate.PurchasePrice == 1.10m);
+var leaPay = await sup.GetPayablesAsync(lea);
+Check("… Abrechnung: 24 × 1,10 = 26,40 offen", leaPay.Count == 1 && leaPay[0].Payable.Amount == 26.40m && !leaPay[0].Payable.IsPaid);
+Check("… zweimal genehmigen geht nicht", !(await sup.ApproveAsync(nr.Value.Id, new ApprovalInput(null, null, null, null, null), "admin")).Ok);
+Check("… Artikel nur einmal angelegt", (await sArticles.ListAsync()).Count(a => a.Name == "Mate") == 1);
+
+var pc = await sup.SubmitAsync(lea, new SupplierRequestInput(SupplierRequestType.PriceChange, mate.Id, null, null, null, 1.25m, null, "teurer"));
+Check("Preisänderung melden", pc.Ok);
+Check("… Einkaufspreis bleibt bis zur Genehmigung", (await sArticles.ListAsync()).Single(a => a.Id == mate.Id).PurchasePrice == 1.10m);
+Check("Preisänderung genehmigen", (await sup.ApproveAsync(pc.Value!.Id, new ApprovalInput(null, null, null, null, null), "admin")).Ok);
+Check("… Einkaufspreis 1,25 und Historie ergänzt",
+    (await sArticles.ListAsync()).Single(a => a.Id == mate.Id).PurchasePrice == 1.25m && (await sArticles.GetPurchaseHistoryAsync(mate.Id)).Count >= 2);
+
+var dl = await sup.SubmitAsync(lea, new SupplierRequestInput(SupplierRequestType.Delivery, mate.Id, null, null, null, null, 12, null));
+Check("Lieferung melden", dl.Ok);
+Check("Ablehnen ohne Grund geht nicht", !(await sup.RejectAsync(dl.Value!.Id, "", "admin")).Ok);
+Check("Ablehnen mit Grund", (await sup.RejectAsync(dl.Value.Id, "falsche Menge", "admin")).Ok);
+Check("… Bestand bleibt 24, keine neue Abrechnung",
+    (await sArticles.ListAsync()).Single(a => a.Id == mate.Id).Stock == 24 && (await sup.GetPayablesAsync(lea)).Count == 1);
+var dl2 = await sup.SubmitAsync(lea, new SupplierRequestInput(SupplierRequestType.Delivery, mate.Id, null, null, null, null, 10, null));
+Check("Lieferung genehmigen", (await sup.ApproveAsync(dl2.Value!.Id, new ApprovalInput(null, null, null, null, null), "admin")).Ok);
+Check("… Bestand 34 und Abrechnung 10 × 1,25 = 12,50",
+    (await sArticles.ListAsync()).Single(a => a.Id == mate.Id).Stock == 34
+    && (await sup.GetPayablesAsync(lea)).Any(p => p.Payable.Amount == 12.50m && p.Payable.Quantity == 10));
+
+var water2 = (await sArticles.CreateAsync(new ArticleInput("Wasser", sCat, 1m, 0, 5), "admin")).Value!;
+Check("Lieferant kann fremde Artikel nicht beliefern",
+    !(await sup.SubmitAsync(lea, new SupplierRequestInput(SupplierRequestType.Delivery, water2.Id, null, null, null, null, 5, null))).Ok);
+Check("Lieferant Max kann Leas Artikel nicht ändern",
+    !(await sup.SubmitAsync(max, new SupplierRequestInput(SupplierRequestType.PriceChange, mate.Id, null, null, null, 0.5m, null, null))).Ok);
+var wd = await sup.SubmitAsync(lea, new SupplierRequestInput(SupplierRequestType.Delivery, mate.Id, null, null, null, null, 3, null));
+Check("Meldung zurückziehen", (await sup.WithdrawAsync(lea, wd.Value!.Id)).Ok);
+Check("… fremde oder erledigte Meldung nicht zurückziehbar",
+    !(await sup.WithdrawAsync(lea, wd.Value.Id)).Ok && !(await sup.WithdrawAsync(max, dl2.Value.Id)).Ok);
+Check("… zurückgezogene Meldung kann nicht genehmigt werden",
+    !(await sup.ApproveAsync(wd.Value.Id, new ApprovalInput(null, null, null, null, null), "admin")).Ok);
+Check("Max sieht keine Abrechnung von Lea", (await sup.GetPayablesAsync(max)).Count == 0 && (await sup.GetRequestsAsync(max)).Count == 0);
+Check("Offene Meldungen zählen (0)", await sup.CountPendingAsync() == 0);
+
+var firstPay = (await sup.GetPayablesAsync(lea)).Single(p => p.Payable.Amount == 26.40m).Payable.Id;
+var paidOne = await sup.MarkPaidAsync(firstPay, null, "bar", "admin");
+Check("Einen Posten bezahlen (26,40)", paidOne.Ok && paidOne.Value == 26.40m);
+var paidAll = await sup.MarkPaidAsync(null, lea, null, "admin");
+Check("Alles bezahlen (12,50)", paidAll.Ok && paidAll.Value == 12.50m);
+Check("… danach nichts mehr offen", !(await sup.MarkPaidAsync(null, lea, null, "admin")).Ok);
+var leaSum = (await sup.GetSuppliersAsync()).Single(s => s.UserId == lea);
+Check("Lieferanten-Übersicht: 1 Artikel, 0 offen, 38,90 bezahlt",
+    leaSum.Articles == 1 && leaSum.OpenAmount == 0m && leaSum.PaidAmount == 38.90m);
+SqliteConnection.ClearAllPools();
+foreach (var f in new[] { supPath, supPath + "-wal", supPath + "-shm" })
+    try { File.Delete(f); } catch { /* egal */ }
+
+// =====================================================================
 // Paket 1: Rechte und Upload über echte HTTP-Aufrufe
 // =====================================================================
 Console.WriteLine("\n--- Rechte und Upload (HTTP) ---");
 var avatarDir = Path.Combine(Path.GetTempPath(), $"kiosk-av-{Guid.NewGuid():N}");
 await using (var host = new KioskWebHost(articles, orders, users, stock, new AuditService(factory), new AvatarStore(avatarDir), new DebtService(factory),
-    new ReportService(factory), new FavoriteService(factory)))
+    new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock)))
 {
     var started = await host.StartAsync(new ServerSettings { Port = 5199, LanAccess = false });
     Check("Testserver startet auf Port 5199" + (started.Ok ? "" : $" ({started.Error})"), started.Ok);
@@ -423,6 +532,57 @@ await using (var host = new KioskWebHost(articles, orders, users, stock, new Aud
         var adminArticles = await admin.GetFromJsonAsync<JsonElement>("/api/admin/articles");
         Check("Einkaufspreis nur in der Admin-Liste", adminArticles.EnumerateArray().All(a => a.TryGetProperty("purchasePrice", out _))
             && (await customer.GetFromJsonAsync<JsonElement>("/api/articles")).EnumerateArray().All(a => !a.TryGetProperty("purchasePrice", out _)));
+
+        // ---------- Paket 4 über HTTP ----------
+        var ver = await guest.GetFromJsonAsync<JsonElement>("/api/version");
+        var verText = ver.GetProperty("version").GetString();
+        Check($"Version ohne Login abrufbar ({verText})", !string.IsNullOrWhiteSpace(verText) && !verText.Contains('+'));
+        var meAdmin = await admin.GetFromJsonAsync<JsonElement>("/api/me");
+        Check("Profil: Admin ist Inhaber", meAdmin.GetProperty("isOwner").GetBoolean());
+        Check("Rechte: Kunde ohne Freischaltung bekommt 403 im Lieferanten-Bereich",
+            (await customer.GetAsync("/api/supplier/overview")).StatusCode == HttpStatusCode.Forbidden);
+        Check("Rechte: Kunde kann sich nicht selbst zum Lieferanten machen",
+            (await customer.PostAsJsonAsync($"/api/admin/customers/{userId}/supplier", new { value = true })).StatusCode == HttpStatusCode.Forbidden);
+        Check("Admin schaltet Anna als Lieferantin frei",
+            (await admin.PostAsJsonAsync($"/api/admin/customers/{userId}/supplier", new { value = true })).IsSuccessStatusCode);
+        Check("Lieferantin sieht ihren Bereich", (await customer.GetAsync("/api/supplier/overview")).IsSuccessStatusCode);
+        var offer = await customer.PostAsJsonAsync("/api/supplier/requests",
+            new { type = 0, name = "Club Mate", categoryId = cats[0].Id, suggestedPrice = 2.5m, purchasePrice = 1.2m, quantity = 5 });
+        var offerId = (await offer.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        Check("Lieferantin bietet Artikel über HTTP an", offer.IsSuccessStatusCode);
+        Check("Rechte: Lieferantin kann nicht selbst genehmigen",
+            (await customer.PostAsJsonAsync($"/api/admin/suppliers/requests/{offerId}/approve", new { })).StatusCode == HttpStatusCode.Forbidden);
+        Check("… Artikel noch nicht im Shop",
+            (await customer.GetFromJsonAsync<JsonElement>("/api/articles")).EnumerateArray().All(a => a.GetProperty("name").GetString() != "Club Mate"));
+        var pendingList = await admin.GetFromJsonAsync<JsonElement>("/api/admin/suppliers/requests?pending=true");
+        Check("Admin sieht die offene Meldung", pendingList.EnumerateArray().Any(r => r.GetProperty("id").GetInt32() == offerId
+            && r.GetProperty("type").GetString() == "NewArticle"));
+        Check("Admin genehmigt über HTTP",
+            (await admin.PostAsJsonAsync($"/api/admin/suppliers/requests/{offerId}/approve", new { })).IsSuccessStatusCode);
+        var annaSup = await customer.GetFromJsonAsync<JsonElement>("/api/supplier/overview");
+        Check("Lieferantin sieht Artikel und 6,00 offen",
+            annaSup.GetProperty("articles").GetArrayLength() == 1 && annaSup.GetProperty("openAmount").GetDecimal() == 6.00m);
+        Check("Artikel ist jetzt im Shop",
+            (await customer.GetFromJsonAsync<JsonElement>("/api/articles")).EnumerateArray().Any(a => a.GetProperty("name").GetString() == "Club Mate"));
+
+        var carlNew = (await users.CreateCustomerAsync("carl", "Carl", "admin")).Value!;
+        await users.ChangePasswordAsync(carlNew.User.Id, carlNew.InitialPassword, "Carl-Test-12345");
+        using var carl = Client();
+        await carl.PostAsJsonAsync("/api/login", new { username = "carl", password = "Carl-Test-12345" });
+        Check("Rechte: Kunde Carl bekommt 403 auf Admin-API", (await carl.GetAsync("/api/admin/customers")).StatusCode == HttpStatusCode.Forbidden);
+        Check("Inhaber macht Carl zum Admin",
+            (await admin.PostAsJsonAsync($"/api/admin/customers/{carlNew.User.Id}/admin", new { value = true })).IsSuccessStatusCode);
+        Check("… alte Anmeldung von Carl wird ungültig (neu anmelden)", (await carl.GetAsync("/api/me")).StatusCode == HttpStatusCode.Unauthorized);
+        await carl.PostAsJsonAsync("/api/login", new { username = "carl", password = "Carl-Test-12345" });
+        Check("… nach neuer Anmeldung darf Carl die Admin-API nutzen", (await carl.GetAsync("/api/admin/customers")).IsSuccessStatusCode);
+        Check("Rechte: Admin Carl kann dem Inhaber nichts entziehen",
+            (await carl.PostAsJsonAsync($"/api/admin/customers/{adminUser.Id}/admin", new { value = false })).StatusCode == HttpStatusCode.Forbidden);
+        Check("Rechte: Admin Carl kann den Inhaber nicht sperren",
+            !(await carl.PostAsJsonAsync($"/api/admin/customers/{adminUser.Id}/lock", new { locked = true })).IsSuccessStatusCode
+            && !(await users.GetAsync(adminUser.Id))!.IsLocked);
+        Check("Inhaber entzieht Carl die Admin-Rechte",
+            (await admin.PostAsJsonAsync($"/api/admin/customers/{carlNew.User.Id}/admin", new { value = false })).IsSuccessStatusCode);
+        Check("… Carl verliert sofort den Admin-Zugang", !(await carl.GetAsync("/api/admin/customers")).IsSuccessStatusCode);
 
         await users.SetLockedAsync(userId, true, "test");
         Check("Gesperrter Kunde verliert sofort den Zugang", (await customer.GetAsync("/api/me")).StatusCode == HttpStatusCode.Unauthorized);

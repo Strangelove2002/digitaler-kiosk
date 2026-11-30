@@ -19,6 +19,8 @@ public class KioskDbContext : DbContext
     public DbSet<DebtAdjustment> DebtAdjustments => Set<DebtAdjustment>();
     public DbSet<PurchasePriceChange> PurchasePriceHistory => Set<PurchasePriceChange>();
     public DbSet<Favorite> Favorites => Set<Favorite>();
+    public DbSet<SupplierRequest> SupplierRequests => Set<SupplierRequest>();
+    public DbSet<SupplierPayable> SupplierPayables => Set<SupplierPayable>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -50,6 +52,8 @@ public class KioskDbContext : DbContext
             e.Property(x => x.Price).HasConversion(cents);
             e.Property(x => x.SalePrice).HasConversion(centsNullable);
             e.Property(x => x.PurchasePrice).HasConversion(centsNullable);
+            e.HasIndex(x => x.SupplierId);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.SetNull);
             e.Property(x => x.Version).IsConcurrencyToken();
             e.Ignore(x => x.IsLowStock);
             e.HasOne(x => x.Category).WithMany(c => c.Articles).HasForeignKey(x => x.CategoryId)
@@ -87,6 +91,27 @@ public class KioskDbContext : DbContext
             e.Property(x => x.Price).HasConversion(centsNullable);
             e.HasIndex(x => new { x.ArticleId, x.ValidFrom });
             e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<SupplierRequest>(e =>
+        {
+            e.Property(x => x.SuggestedPrice).HasConversion(centsNullable);
+            e.Property(x => x.PurchasePrice).HasConversion(centsNullable);
+            e.Property(x => x.Name).HasMaxLength(128);
+            e.Property(x => x.Note).HasMaxLength(500);
+            e.Property(x => x.DecisionNote).HasMaxLength(500);
+            e.HasIndex(x => new { x.SupplierId, x.Status });
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        b.Entity<SupplierPayable>(e =>
+        {
+            e.Property(x => x.UnitCost).HasConversion(cents);
+            e.Property(x => x.Amount).HasConversion(cents);
+            e.Property(x => x.Description).HasMaxLength(200);
+            e.HasIndex(x => new { x.SupplierId, x.IsPaid });
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
         });
 
         b.Entity<Favorite>(e =>

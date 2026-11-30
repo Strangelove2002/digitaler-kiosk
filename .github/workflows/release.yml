@@ -23,11 +23,21 @@ jobs:
       - name: Selbsttest (bricht bei Fehlern ab)
         run: dotnet run --project src/Kiosk.Smoke -c Release
 
+      - name: Version bestimmen
+        id: ver
+        run: |
+          # Zahl aus dem Tag nehmen (v1.2.0, 1.0.2_Kiosk ...), sonst fortlaufende Nummer
+          TAG="${{ github.event.release.tag_name }}"
+          V=$(echo "$TAG" | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n1 || true)
+          [ -n "$V" ] || V="1.0.${{ github.run_number }}"
+          echo "Version: $V"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
       - name: Linux-Paket erstellen
         run: |
-          dotnet publish src/Kiosk.Host -c Release -r linux-x64 --self-contained true -o publish-linux
+          dotnet publish src/Kiosk.Host -c Release -r linux-x64 --self-contained true -o publish-linux -p:Version=${{ steps.ver.outputs.version }}
           # Sicherheitsprüfung: ohne Weboberfläche kein Paket
-          for f in Kiosk.Host wwwroot/index.html wwwroot/app.js wwwroot/admin.js wwwroot/app.css; do
+          for f in Kiosk.Host wwwroot/index.html wwwroot/app.js wwwroot/admin.js wwwroot/supplier.js wwwroot/pong.js wwwroot/app.css; do
             test -f "publish-linux/$f" || { echo "::error::$f fehlt im Paket"; exit 1; }
           done
           cp linux/install.sh linux/kiosk.service publish-linux/

@@ -1,0 +1,10 @@
+<Project>
+  <!--
+    Programmversion: Beim Release übergibt GitHub -p:Version=1.2.3 (aus dem Tag des Releases).
+    Lokale Builds zeigen „dev“ an.
+  -->
+  <PropertyGroup>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <InformationalVersion Condition="'$(Version)' == ''">dev</InformationalVersion>
+  </PropertyGroup>
+</Project>
