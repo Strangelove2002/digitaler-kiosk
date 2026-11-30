@@ -537,6 +537,14 @@ await using (var host = new KioskWebHost(articles, orders, users, stock, new Aud
         var ver = await guest.GetFromJsonAsync<JsonElement>("/api/version");
         var verText = ver.GetProperty("version").GetString();
         Check($"Version ohne Login abrufbar ({verText})", !string.IsNullOrWhiteSpace(verText) && !verText.Contains('+'));
+        var startPage = await guest.GetAsync("/");
+        var startHtml = await startPage.Content.ReadAsStringAsync();
+        Check("Startseite: Skripte mit Versionsnummer, nicht zwischengespeichert",
+            startPage.IsSuccessStatusCode && startHtml.Contains($"app.js?v={Uri.EscapeDataString(verText!)}")
+            && startHtml.Contains("app.css?v=") && startPage.Headers.CacheControl?.NoStore == true);
+        var appJs = await guest.GetAsync("/app.js?v=x");
+        Check("Skripte: Browser fragt nach Update immer nach (no-cache)",
+            appJs.IsSuccessStatusCode && appJs.Headers.CacheControl?.NoCache == true);
         var meAdmin = await admin.GetFromJsonAsync<JsonElement>("/api/me");
         Check("Profil: Admin ist Inhaber", meAdmin.GetProperty("isOwner").GetBoolean());
         Check("Rechte: Kunde ohne Freischaltung bekommt 403 im Lieferanten-Bereich",
