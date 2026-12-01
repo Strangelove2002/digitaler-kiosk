@@ -216,3 +216,34 @@ public class AuditEntry
     public decimal? Amount { get; set; }
     public string? Details { get; set; }
 }
+
+/// <summary>
+/// Charge: eine Einbuchung mit eigenem Einkaufspreis. Verkäufe und Ausbuchungen verbrauchen die
+/// Chargen nach dem FIFO-Prinzip (älteste zuerst). Summe Remaining = Artikelbestand (sofern nicht negativ).
+/// </summary>
+public class StockBatch
+{
+    public int Id { get; set; }
+    public int ArticleId { get; set; }
+    public DateTime ReceivedAt { get; set; } = DateTime.UtcNow;
+    public int Quantity { get; set; }
+    public int Remaining { get; set; }
+    /// <summary>Einkaufspreis je Stück; null = unbekannt (dann gilt der hinterlegte Einkaufspreis des Artikels).</summary>
+    public decimal? UnitCost { get; set; }
+    /// <summary>z. B. „2 × Kasten à 20 Stück für 31,98 €“.</summary>
+    public string? Note { get; set; }
+    public string Actor { get; set; } = "";
+}
+
+/// <summary>Bewertung eines Artikels durch einen Käufer (eine je Nutzer und Artikel, änderbar).</summary>
+public class Rating
+{
+    public int Id { get; set; }
+    public int ArticleId { get; set; }
+    public int UserId { get; set; }
+    public User? User { get; set; }
+    public int Stars { get; set; }
+    public string? Comment { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}

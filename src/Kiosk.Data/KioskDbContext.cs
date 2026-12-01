@@ -21,6 +21,8 @@ public class KioskDbContext : DbContext
     public DbSet<Favorite> Favorites => Set<Favorite>();
     public DbSet<SupplierRequest> SupplierRequests => Set<SupplierRequest>();
     public DbSet<SupplierPayable> SupplierPayables => Set<SupplierPayable>();
+    public DbSet<StockBatch> StockBatches => Set<StockBatch>();
+    public DbSet<Rating> Ratings => Set<Rating>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -112,6 +114,22 @@ public class KioskDbContext : DbContext
             e.Property(x => x.Description).HasMaxLength(200);
             e.HasIndex(x => new { x.SupplierId, x.IsPaid });
             e.HasOne<User>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<StockBatch>(e =>
+        {
+            e.Property(x => x.UnitCost).HasConversion(centsNullable);
+            e.Property(x => x.Note).HasMaxLength(200);
+            e.HasIndex(x => new { x.ArticleId, x.Remaining });
+            e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<Rating>(e =>
+        {
+            e.Property(x => x.Comment).HasMaxLength(300);
+            e.HasIndex(x => new { x.ArticleId, x.UserId }).IsUnique();
+            e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<Favorite>(e =>

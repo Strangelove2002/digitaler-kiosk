@@ -227,7 +227,8 @@ function articleEditor(a) {
     h('h3', {}, isNew ? 'Neuer Artikel' : `Artikel bearbeiten: ${a.name}`),
     h('div', { class: 'formgrid' },
       field('Name', name), field('Kategorie', cat), field('Verkaufspreis (€)', price),
-      h('label', {}, 'Einkaufspreis (€)', cost, costHint),
+      h('label', {}, isNew ? 'Einkaufspreis (€)' : 'Einkaufspreis für neue Lieferungen (€)', cost, costHint,
+        !isNew && h('span', { class: 'hint' }, 'Bereits eingebuchte Chargen behalten ihren Preis (siehe Lager → Chargen).')),
       field('Lieferant', supplier, 'Lieferanten können für ihre Artikel Preise und Lieferungen melden.'),
       field('Mindestbestand', min, 'Ab diesem Bestand erscheint eine Warnung.'),
       isNew && field('Anfangsbestand', init, 'Wird als Wareneingang gebucht.')),
@@ -354,37 +355,119 @@ async function aStock() {
   const note = h('input', { type: 'text', maxlength: '200', placeholder: 'optional, z. B. Lieferschein 4711' });
   const hint = h('span', { class: 'hint' });
   const err = h('p', { class: 'error', role: 'alert' });
+  const current = () => adm.articles.find((a) => String(a.id) === String(art.value));
 
-  const updateHint = () => {
-    const correction = type.value === '1';
+  // Wareneingang: Einkaufspreis dieser Charge – einzeln oder als Gebinde (Kasten, Packung)
+  adm.stockMode = adm.stockMode || 'single';
+  const cost = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'z. B. 0,80' });
+  const packs = h('input', { type: 'number', min: '1', step: '1', value: '1' });
+  const perPack = h('input', { type: 'number', min: '1', step: '1', placeholder: 'z. B. 20' });
+  const packName = h('input', { type: 'text', maxlength: '30', value: 'Kasten', list: 'packnames' });
+  const packTotal = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'z. B. 15,99' });
+  const packCalc = h('p', { class: 'packcalc', 'aria-live': 'polite' });
+  const modeBtn = (k, label) => h('button', {
+    type: 'button', class: 'chip' + (adm.stockMode === k ? ' active' : ''),
+    onclick: () => { adm.stockMode = k; render(); }
+  }, label);
+  const modeRow = h('div', { class: 'chips' });
+  const receiveBox = h('div', { class: 'formgrid' });
+  const qtyLabel = h('label', {}, 'Menge', qty, hint);
+
+  const fillCost = () => {
+    const a = current();
+    cost.value = a && a.purchasePrice != null ? moneyInput(a.purchasePrice) : '';
+  };
+  const calcPack = () => {
+    const n = parseWhole(packs.value), per = parseWhole(perPack.value), total = parseMoney(packTotal.value);
+    if (n > 0 && per > 0 && total >= 0) {
+      const unit = Math.round((total / (n * per)) * 100) / 100;
+      packCalc.textContent = `= ${n * per} Stück · ${eur.format(unit)} je Stück`;
+      const a = current();
+      const mi = a ? marginInfo(a.price, unit) : null;
+      if (mi) packCalc.textContent += ` · Marge ${eur.format(mi.margin)} (${pctFmt(mi.pct)})${mi.negative ? ' ⚠ unter Einkaufspreis' : ''}`;
+      packCalc.classList.toggle('minus', !!(mi && mi.negative));
+    } else packCalc.textContent = 'Anzahl, Stück je Packung und Gesamtpreis eingeben – der Stückpreis wird ausgerechnet.';
+  };
+  [packs, perPack, packTotal].forEach((x) => x.addEventListener('input', calcPack));
+
+  const render = () => {
+    const t = type.value;
+    const receive = t === '0';
+    const correction = t === '1';
     qty.min = correction ? '' : '1';
     hint.textContent = correction
       ? 'Positive Zahl erhöht, negative verringert den Bestand (z. B. -2).'
-      : type.value === '0' ? 'Menge wird zum Bestand addiert.' : 'Menge wird vom Bestand abgezogen.';
+      : receive ? 'Menge wird zum Bestand addiert.' : 'Wird vom Bestand abgezogen – älteste Charge zuerst.';
+    modeRow.replaceChildren(...(receive ? [modeBtn('single', 'Einzeln'), modeBtn('pack', '📦 Kasten / Packung')] : []));
+    const pack = receive && adm.stockMode === 'pack';
+    qtyLabel.style.display = pack ? 'none' : '';
+    qty.required = !pack;
+    receiveBox.replaceChildren(...(!receive ? [] : pack
+      ? [field('Anzahl', packs), field('Bezeichnung', packName), field('Stück je Packung', perPack),
+        field('Gesamtpreis (€)', packTotal, 'Was du für alle Packungen zusammen bezahlt hast.'), packCalc]
+      : [field('Einkaufspreis je Stück (€)', cost, 'Gilt für diese Lieferung (Charge). Vorbelegt mit dem letzten Preis.')]));
+    if (pack) calcPack();
   };
-  type.addEventListener('change', updateHint);
-  updateHint();
+  type.addEventListener('change', render);
+  art.addEventListener('change', () => { fillCost(); render(); });
+  fillCost();
 
   const form = h('form', {
     class: 'panel editor',
     onsubmit: async (e) => {
       e.preventDefault(); err.textContent = '';
-      const q = parseWhole(qty.value);
-      if (Number.isNaN(q) || q === 0) { err.textContent = 'Bitte eine ganze Zahl ungleich 0 eingeben.'; return; }
+      const body = { articleId: Number(art.value), type: Number(type.value), quantity: 0, note: note.value };
+      if (type.value === '0' && adm.stockMode === 'pack') {
+        body.packs = parseWhole(packs.value); body.perPack = parseWhole(perPack.value);
+        body.packTotal = parseMoney(packTotal.value); body.packName = packName.value;
+        if (!(body.packs > 0) || !(body.perPack > 0)) { err.textContent = 'Bitte Anzahl und Stück je Packung eingeben.'; return; }
+        if (!(body.packTotal >= 0)) { err.textContent = 'Bitte den Gesamtpreis eingeben.'; return; }
+      } else {
+        const q = parseWhole(qty.value);
+        if (Number.isNaN(q) || q === 0) { err.textContent = 'Bitte eine ganze Zahl ungleich 0 eingeben.'; return; }
+        body.quantity = q;
+        if (type.value === '0' && cost.value.trim()) {
+          body.unitCost = parseMoney(cost.value);
+          if (!(body.unitCost >= 0)) { err.textContent = 'Bitte einen gültigen Einkaufspreis eingeben.'; return; }
+        }
+      }
       try {
-        const r = await api('/admin/stock', 'POST', { articleId: Number(art.value), type: Number(type.value), quantity: q, note: note.value });
+        const r = await api('/admin/stock', 'POST', body);
         adm.stockArticle = art.value;
-        toast(`Gebucht. Neuer Bestand: ${r.stock}`);
+        toast(`Gebucht${r.unitCost != null && type.value === '0' ? ` (${r.quantity} × ${eur.format(r.unitCost)})` : ''}. Neuer Bestand: ${r.stock}`);
         await aStock();
       } catch (ex) { errText(err, ex); }
     }
   },
     h('h3', {}, 'Buchung'),
+    h('datalist', { id: 'packnames' }, ['Kasten', 'Packung', 'Karton', 'Tray', 'Palette'].map((n) => h('option', { value: n }))),
     h('div', { class: 'formgrid' },
-      field('Artikel', art), field('Buchungsart', type),
-      h('label', {}, 'Menge', qty, hint), field('Notiz', note)),
+      field('Artikel', art), field('Buchungsart', type), qtyLabel, field('Notiz', note)),
+    modeRow, receiveBox,
     err,
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'submit' }, 'Buchen')));
+  render();
+
+  // Chargen des gewählten Artikels (FIFO: oben die zuletzt eingebuchte, verkauft wird von unten)
+  const batchPanel = h('div', {});
+  const batchArticle = adm.stockArticle || art.value;
+  if (batchArticle) {
+    try {
+      const batches = await api(`/admin/articles/${encodeURIComponent(batchArticle)}/batches`);
+      const a = adm.articles.find((x) => String(x.id) === String(batchArticle));
+      const value = batches.reduce((t, b) => t + (b.unitCost ?? (a && a.purchasePrice) ?? 0) * b.remaining, 0);
+      batchPanel.append(h('div', { class: 'headrow section' }, h('h3', {}, `Chargen: ${a ? a.name : ''}`),
+        h('span', { class: 'muted small' }, `Warenwert ${eur.format(value)} · verkauft wird die älteste zuerst`)),
+        batches.length ? table(['Eingang', 'Noch da', 'Von', 'EK je Stück', 'Info'],
+          batches.map((b, i) => h('tr', { class: i === batches.length - 1 ? 'next' : '' },
+            h('td', { class: 'nowrap' }, dt.format(new Date(b.receivedAt))),
+            h('td', { class: 'num' }, h('strong', {}, b.remaining), i === batches.length - 1 ? h('span', { class: 'tag ok' }, 'als Nächstes') : ''),
+            h('td', { class: 'num' }, b.quantity),
+            h('td', { class: 'num' }, b.unitCost != null ? eur.format(b.unitCost) : h('span', { class: 'muted' }, '–')),
+            h('td', {}, b.note || ''))))
+          : h('p', { class: 'muted' }, 'Kein Bestand vorhanden.'));
+    } catch { /* Chargen sind nur eine Zusatzinfo */ }
+  }
 
   const filter = selectBox([['', 'Alle Artikel'], ...sorted.map((a) => [a.id, a.name])], adm.stockArticle);
   filter.addEventListener('change', () => { adm.stockArticle = filter.value; aStock(); });
@@ -392,13 +475,15 @@ async function aStock() {
   $('main').replaceChildren(
     h('div', { class: 'headrow' }, h('h2', {}, 'Lager')),
     form,
+    batchPanel,
     h('div', { class: 'headrow section' }, h('h3', {}, 'Lagerbewegungen'), h('div', { class: 'inline' }, filter)),
-    table(['Zeit', 'Artikel', 'Art', 'Menge', 'Bestand danach', 'Notiz', 'Von'],
+    table(['Zeit', 'Artikel', 'Art', 'Menge', 'EK je Stück', 'Bestand danach', 'Notiz', 'Von'],
       moves.map((m) => h('tr', {},
         h('td', { class: 'nowrap' }, dt.format(new Date(m.createdAt))),
         h('td', {}, m.articleName),
         h('td', {}, MOVE_LABEL[m.type] || m.type),
         h('td', { class: 'num ' + (m.quantity > 0 ? 'plus' : 'minus') }, (m.quantity > 0 ? '+' : '') + m.quantity),
+        h('td', { class: 'num' }, m.unitCost != null ? eur.format(m.unitCost) : ''),
         h('td', { class: 'num' }, m.stockAfter),
         h('td', {}, m.note || ''),
         h('td', {}, m.actor)))));
@@ -1226,7 +1311,7 @@ function requestSummary(r) {
     return `${r.articleName}: ${r.quantity || 0} Stück, EK ${eur.format(r.purchasePrice)}, VK-Vorschlag ${eur.format(r.suggestedPrice)}`;
   if (r.type === 'PriceChange')
     return `${r.articleName}: EK ${r.currentPurchasePrice != null ? eur.format(r.currentPurchasePrice) : '–'} → ${eur.format(r.purchasePrice)}`;
-  return `${r.articleName}: ${r.quantity} Stück`;
+  return `${r.articleName}: ${r.quantity} Stück${r.purchasePrice != null ? ` à ${eur.format(r.purchasePrice)}` : ''}`;
 }
 
 function requestCard(r) {
@@ -1257,7 +1342,7 @@ function requestCard(r) {
       if (Number.isNaN(body.minStock)) body.minStock = 0;
       return true;
     };
-  } else if (r.type === 'Delivery' && r.currentPurchasePrice == null) {
+  } else if (r.type === 'Delivery' && r.currentPurchasePrice == null && r.purchasePrice == null) {
     const cost = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'z. B. 0,80' });
     fields.push(field('Einkaufspreis je Stück (€)', cost, 'Für diesen Artikel ist noch kein Einkaufspreis hinterlegt.'));
     read = () => {
@@ -1277,8 +1362,10 @@ function requestCard(r) {
         + (mi.negative ? ' ⚠ Du würdest unter Einkaufspreis verkaufen.' : '')));
   }
   if (r.type === 'Delivery') {
-    const unit = r.currentPurchasePrice;
+    const unit = r.purchasePrice ?? r.currentPurchasePrice;
     info.push(h('p', {}, h('strong', {}, `${r.quantity} Stück`), ` ${r.articleName} · Bestand jetzt ${r.currentStock ?? '–'}`),
+      r.purchasePrice != null && r.currentPurchasePrice != null && r.purchasePrice !== r.currentPurchasePrice
+        && h('p', { class: 'small' }, `Preis dieser Lieferung: ${eur.format(r.purchasePrice)} (bisher ${eur.format(r.currentPurchasePrice)})`),
       unit != null && h('p', { class: 'muted small' }, `Abrechnung an den Lieferanten: ${r.quantity} × ${eur.format(unit)} = ${eur.format(unit * r.quantity)}`));
   }
   if (r.type === 'NewArticle')

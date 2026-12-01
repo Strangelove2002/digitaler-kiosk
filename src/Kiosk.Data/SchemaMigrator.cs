@@ -123,6 +123,38 @@ public static class SchemaMigrator
                   AND NOT EXISTS (SELECT 1 FROM "Users" WHERE "IsOwner" = 1);
                 """);
         }),
+        (5, "Chargen mit eigenem Einkaufspreis und Bewertungen", async (c, tx) =>
+        {
+            await ExecAsync(c, tx, """
+                CREATE TABLE IF NOT EXISTS "StockBatches" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_StockBatches" PRIMARY KEY AUTOINCREMENT,
+                    "ArticleId" INTEGER NOT NULL REFERENCES "Articles" ("Id") ON DELETE CASCADE,
+                    "ReceivedAt" TEXT NOT NULL,
+                    "Quantity" INTEGER NOT NULL,
+                    "Remaining" INTEGER NOT NULL,
+                    "UnitCost" INTEGER NULL,
+                    "Note" TEXT NULL,
+                    "Actor" TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_StockBatches_ArticleId_Remaining" ON "StockBatches" ("ArticleId", "Remaining");
+                CREATE TABLE IF NOT EXISTS "Ratings" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_Ratings" PRIMARY KEY AUTOINCREMENT,
+                    "ArticleId" INTEGER NOT NULL REFERENCES "Articles" ("Id") ON DELETE CASCADE,
+                    "UserId" INTEGER NOT NULL REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                    "Stars" INTEGER NOT NULL,
+                    "Comment" TEXT NULL,
+                    "CreatedAt" TEXT NOT NULL,
+                    "UpdatedAt" TEXT NOT NULL);
+                CREATE UNIQUE INDEX IF NOT EXISTS "IX_Ratings_ArticleId_UserId" ON "Ratings" ("ArticleId", "UserId");
+                CREATE INDEX IF NOT EXISTS "IX_Ratings_UserId" ON "Ratings" ("UserId");
+                """);
+            // Vorhandener Bestand wird zur ersten Charge – mit dem bisher hinterlegten Einkaufspreis
+            await ExecAsync(c, tx, """
+                INSERT INTO "StockBatches" ("ArticleId", "ReceivedAt", "Quantity", "Remaining", "UnitCost", "Note", "Actor")
+                SELECT "Id", strftime('%Y-%m-%d %H:%M:%S', 'now'), "Stock", "Stock", "PurchasePrice", 'Bestand bei Umstellung auf Chargen', 'System'
+                FROM "Articles" a
+                WHERE "Stock" > 0 AND NOT EXISTS (SELECT 1 FROM "StockBatches" b WHERE b."ArticleId" = a."Id");
+                """);
+        }),
     };
 
     public static int LatestVersion => Steps[^1].Version;

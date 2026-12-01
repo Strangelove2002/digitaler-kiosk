@@ -244,3 +244,28 @@ als Linux-Paket erstellt (Reiter „Actions“, Workflow „Test“).
 **Version und Easter Egg**
 - Unten links steht die Version. Sie kommt aus dem Release-Tag (z. B. `v1.1.0` → „Version 1.1.0“). Ohne Zahl im Tag wird automatisch hochgezählt (`1.0.<Build-Nummer>`).
 - 7× schnell auf die Version klicken … 🏓 (Maus oder W/S bzw. ↑/↓, Leertaste = Pause, Esc = Ende).
+
+## Erweiterung Paket 5: Chargen, Kasten/Packung, Bewertungen, Datenschutz
+
+**Einkaufspreis je Lieferung (Chargen)**
+- Jeder Wareneingang wird eine eigene **Charge** mit eigenem Einkaufspreis. Der Preis ist mit dem letzten Preis vorbelegt und kann pro Lieferung geändert werden.
+- Verkauft und ausgebucht wird immer die **älteste Charge zuerst** (FIFO). Für den Gewinn zählt so genau der Preis der Ware, die verkauft wurde.
+- Unter „Lager“ siehst du die Chargen des gewählten Artikels: was noch da ist, zu welchem Preis und welche als Nächstes dran ist.
+- Der Einkaufspreis im Artikel-Editor gilt für künftige Lieferungen. Bereits eingebuchte Chargen behalten ihren Preis.
+- Beim Update wird der vorhandene Bestand automatisch zur ersten Charge (mit dem bisherigen Einkaufspreis).
+- Lieferanten können bei „Lieferung melden“ ihren Preis für genau diese Lieferung angeben.
+
+**Kasten / Packung einbuchen**
+- Unter „Lager“ → Wareneingang → „📦 Kasten / Packung“ gibst du an: Anzahl, Bezeichnung, Stück je Packung und den Gesamtpreis.
+- Beispiel: 2 Kästen à 20 Flaschen für 31,98 € ergibt 40 Stück à 0,80 €. Ein Riegel aus einer 24er-Packung für 9,60 € kostet 0,40 €. Marge und Stückpreis werden direkt angezeigt.
+
+**Bewertungen**
+- 1–5 Sterne und ein kurzer Kommentar (optional). Bewerten darf nur, wer den Artikel gekauft hat, einmal je Artikel; die Bewertung lässt sich ändern oder löschen.
+- Im Shop steht der Durchschnitt und wer zuletzt bewertet hat, mit Profilbild. Ein Klick zeigt alle Bewertungen.
+- Bewerten geht im Shop über die Sterne oder unter „Bestellungen“ über „☆ Bewerten“.
+- Profilbilder anderer sind nur sichtbar, wenn die Person selbst bewertet hat. Admins können unpassende Bewertungen löschen (wird protokolliert).
+
+**Datenschutzerklärung**
+- Link „Datenschutz“ unten links und auf der Anmeldeseite (auch ohne Anmeldung lesbar).
+- Der Inhaber bearbeitet sie unter „Einstellungen“ → „Datenschutzerklärung“. Die Vorlage enthält Platzhalter in [eckigen Klammern]. Bitte ausfüllen und prüfen; die Vorlage ist keine Rechtsberatung.
+- Gespeichert wird sie als `datenschutz.md` im Datenordner (unter Proxmox `/var/lib/kiosk`).

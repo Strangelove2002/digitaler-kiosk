@@ -15,8 +15,10 @@ public record ChangePasswordRequest(string? OldPassword, string? NewPassword);
 public record ProfileDto(int Id, string Username, string DisplayName, string Role, bool MustChangePassword,
     string Theme, bool HasAvatar, string? AvatarVersion, bool IsOwner, bool IsSupplier);
 public record CategoryDto(int Id, string Name);
+public record RaterDto(int UserId, string Name, string? AvatarVersion, int Stars);
 public record ArticleDto(int Id, string Name, int CategoryId, string CategoryName, decimal Price,
-    decimal? SalePrice, bool OnSale, int Stock, DateTime? SaleEnd);
+    decimal? SalePrice, bool OnSale, int Stock, DateTime? SaleEnd, double? RatingAvg = null, int RatingCount = 0,
+    RaterDto? LastRater = null);
 public record OrderLineRequest(int ArticleId, int Quantity);
 public record OrderRequest(List<OrderLineRequest>? Lines);
 public record OrderItemDto(int ArticleId, string Name, int Quantity, decimal RegularPrice, decimal UnitPrice, decimal LineTotal);
@@ -28,7 +30,7 @@ internal static class ApiEndpoints
     public const string MustChangeClaim = "mcp";
 
     private static readonly HashSet<string> AllowedWhileMustChange =
-        new(StringComparer.OrdinalIgnoreCase) { "/api/me", "/api/logout", "/api/change-password" };
+        new(StringComparer.OrdinalIgnoreCase) { "/api/me", "/api/logout", "/api/change-password", "/api/privacy", "/api/version" };
 
     public static string? ClaimValue(ClaimsPrincipal? p, string type) => p?.FindFirst(type)?.Value;
 
@@ -110,16 +112,19 @@ internal static class ApiEndpoints
         secured.MapGet("/categories", async (ArticleService articles) =>
             Results.Ok((await articles.GetCategoriesAsync()).Select(c => new CategoryDto(c.Id, c.Name))));
 
-        secured.MapGet("/articles", async (ArticleService articles) =>
+        secured.MapGet("/articles", async (ArticleService articles, RatingService ratings) =>
         {
             var now = DateTime.UtcNow;
             var list = await articles.ListAsync(onlyActive: true);
+            var sums = await ratings.GetSummariesAsync();
             return Results.Ok(list.Select(a =>
             {
                 var onSale = a.IsOnSale(now);
                 return new ArticleDto(a.Id, a.Name, a.CategoryId, a.Category?.Name ?? "", a.Price,
                     onSale ? a.SalePrice : null, onSale, Math.Max(a.Stock, 0),
-                    onSale && a.SaleEnd is not null ? Utc(a.SaleEnd.Value) : null);
+                    onSale && a.SaleEnd is not null ? Utc(a.SaleEnd.Value) : null,
+                    sums.TryGetValue(a.Id, out var rs) ? (double?)rs.Average : null, rs?.Count ?? 0,
+                    rs?.Latest is { } l ? RatingEndpoints.Rater(l) : null);
             }));
         });
 

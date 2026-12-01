@@ -11,7 +11,9 @@ public record FlagRequest(bool Value);
 public record SaleRequest(decimal? SalePrice, bool Active, DateTime? Start, DateTime? End);
 public record ActiveRequest(bool Active);
 public record NameRequest(string? Name);
-public record StockRequest(int ArticleId, MovementType Type, int Quantity, string? Note);
+public record StockRequest(int ArticleId, MovementType Type, int Quantity, string? Note, decimal? UnitCost = null,
+    int? Packs = null, int? PerPack = null, decimal? PackTotal = null, string? PackName = null);
+public record BatchDto(int Id, DateTime ReceivedAt, int Quantity, int Remaining, decimal? UnitCost, string? Note, string Actor);
 public record CustomerRequest(string? Username, string? DisplayName);
 public record LockRequest(bool Locked);
 public record StatusRequest(OrderStatus Status);
@@ -21,7 +23,7 @@ public record AdminArticleDto(int Id, string Name, int CategoryId, string Catego
     decimal? PurchasePrice, int? SupplierId);
 public record PurchasePriceDto(DateTime ValidFrom, decimal? Price, string Actor);
 public record MovementDto(int Id, DateTime CreatedAt, int ArticleId, string ArticleName, string Type, int Quantity,
-    int StockAfter, string? Note, string Actor);
+    int StockAfter, string? Note, string Actor, decimal? UnitCost = null);
 public record CustomerDto(int Id, string Username, string DisplayName, bool IsLocked, bool MustChangePassword, DateTime CreatedAt,
     string Role, bool IsOwner, bool IsSupplier);
 public record NewCustomerDto(int Id, string Username, string Password);
@@ -107,14 +109,32 @@ internal static class AdminEndpoints
         g.MapPost("/stock", async (StockRequest r, StockService svc, HttpContext ctx) =>
         {
             if (!Enum.IsDefined(r.Type)) return Fail("Unbekannte Buchungsart.");
-            var res = await svc.BookAsync(r.ArticleId, r.Type, r.Quantity, r.Note, Actor(ctx));
-            return res.Ok ? Results.Ok(new { id = res.Value!.Id, stock = res.Value.Stock }) : Fail(res.Error);
+            var qty = r.Quantity;
+            var unit = r.UnitCost;
+            string? batchNote = null;
+            // Gebinde (Kasten, Packung): Gesamtpreis wird auf den Stückpreis umgerechnet
+            if (r.Packs is not null)
+            {
+                if (r.Type != MovementType.Wareneingang) return Fail("Packungen können nur beim Wareneingang eingebucht werden.");
+                var pack = StockService.FromPacks(r.Packs.Value, r.PerPack ?? 0, r.PackTotal ?? -1, r.PackName);
+                if (!pack.Ok) return Fail(pack.Error);
+                (qty, var packUnit, batchNote) = pack.Value;
+                unit = packUnit;
+            }
+            if (r.Type != MovementType.Wareneingang && r.Type != MovementType.Inventurkorrektur) unit = null;
+            var res = await svc.BookAsync(r.ArticleId, r.Type, qty, r.Note, Actor(ctx), unit, batchNote);
+            return res.Ok ? Results.Ok(new { id = res.Value!.Id, stock = res.Value.Stock, quantity = qty, unitCost = unit })
+                : Fail(res.Error);
         });
+
+        g.MapGet("/articles/{id:int}/batches", async (int id, StockService svc, bool? all) =>
+            Results.Ok((await svc.GetBatchesAsync(id, all == true)).Select(b =>
+                new BatchDto(b.Id, U(b.ReceivedAt), b.Quantity, b.Remaining, b.UnitCost, b.Note, b.Actor)).ToList()));
 
         g.MapGet("/movements", async (StockService svc, int? articleId) =>
             Results.Ok((await svc.GetMovementsAsync(articleId)).Take(300).Select(m =>
                 new MovementDto(m.Id, U(m.CreatedAt), m.ArticleId, m.Article?.Name ?? "", m.Type.ToString(),
-                    m.Quantity, m.StockAfter, m.Note, m.Actor)).ToList()));
+                    m.Quantity, m.StockAfter, m.Note, m.Actor, m.UnitCost)).ToList()));
 
         // ---------- Kunden ----------
         // Alle Benutzerkonten mit Rollen (Inhaber, Admin, Lieferant, Kunde)
