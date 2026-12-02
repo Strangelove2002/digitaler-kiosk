@@ -13,6 +13,7 @@ public record ActiveRequest(bool Active);
 public record NameRequest(string? Name);
 public record StockRequest(int ArticleId, MovementType Type, int Quantity, string? Note, decimal? UnitCost = null,
     int? Packs = null, int? PerPack = null, decimal? PackTotal = null, string? PackName = null);
+public record BatchCostRequest(decimal UnitCost);
 public record BatchDto(int Id, DateTime ReceivedAt, int Quantity, int Remaining, decimal? UnitCost, string? Note, string Actor);
 public record CustomerRequest(string? Username, string? DisplayName);
 public record LockRequest(bool Locked);
@@ -125,6 +126,12 @@ internal static class AdminEndpoints
             var res = await svc.BookAsync(r.ArticleId, r.Type, qty, r.Note, Actor(ctx), unit, batchNote);
             return res.Ok ? Results.Ok(new { id = res.Value!.Id, stock = res.Value.Stock, quantity = qty, unitCost = unit })
                 : Fail(res.Error);
+        });
+
+        g.MapPost("/batches/{id:int}/cost", async (int id, BatchCostRequest r, StockService svc, HttpContext ctx) =>
+        {
+            var res = await svc.CorrectBatchCostAsync(id, r.UnitCost, Actor(ctx));
+            return res.Ok ? Results.Ok(new { unitCost = res.Value.Batch.UnitCost, alreadySold = res.Value.AlreadySold }) : Fail(res.Error);
         });
 
         g.MapGet("/articles/{id:int}/batches", async (int id, StockService svc, bool? all) =>

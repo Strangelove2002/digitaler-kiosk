@@ -109,11 +109,18 @@ else
     Console.WriteLine("  Für andere Geräte im Netzwerk: einmal mit  --lan  starten.");
 Console.WriteLine("\nBeenden mit Strg+C.");
 
+// Tägliche Sicherung der Datenbank (backups/taeglich-JJJJMMTT.db, 14 Tage aufbewahrt)
+using var backupStop = new CancellationTokenSource();
+var backupLoop = DailyBackup.LoopAsync(dbPath, () => Kiosk.Core.KioskTime.ToLocal(DateTime.UtcNow).Date,
+    msg => Console.WriteLine(msg), backupStop.Token);
+
 var done = new TaskCompletionSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; done.TrySetResult(); };
 // Linux-Dienst (systemctl stop) bzw. Herunterfahren: sauber beenden statt hart abbrechen
 using var onSigTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { ctx.Cancel = true; done.TrySetResult(); });
 await done.Task;
+backupStop.Cancel();
+await backupLoop;
 await host.StopAsync();
 Console.WriteLine("Server beendet.");
 return 0;

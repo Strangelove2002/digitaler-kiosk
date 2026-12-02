@@ -254,6 +254,7 @@ als Linux-Paket erstellt (Reiter „Actions“, Workflow „Test“).
 - Der Einkaufspreis im Artikel-Editor gilt für künftige Lieferungen. Bereits eingebuchte Chargen behalten ihren Preis.
 - Beim Update wird der vorhandene Bestand automatisch zur ersten Charge (mit dem bisherigen Einkaufspreis).
 - Lieferanten können bei „Lieferung melden“ ihren Preis für genau diese Lieferung angeben.
+- Vertippt? In der Chargen-Übersicht „Preis korrigieren“. Das gilt für den Rest der Charge; schon verkaufte Stück behalten in der Auswertung den alten Preis. Die Korrektur wird protokolliert.
 
 **Kasten / Packung einbuchen**
 - Unter „Lager“ → Wareneingang → „📦 Kasten / Packung“ gibst du an: Anzahl, Bezeichnung, Stück je Packung und den Gesamtpreis.
@@ -269,3 +270,9 @@ als Linux-Paket erstellt (Reiter „Actions“, Workflow „Test“).
 - Link „Datenschutz“ unten links und auf der Anmeldeseite (auch ohne Anmeldung lesbar).
 - Der Inhaber bearbeitet sie unter „Einstellungen“ → „Datenschutzerklärung“. Die Vorlage enthält Platzhalter in [eckigen Klammern]. Bitte ausfüllen und prüfen; die Vorlage ist keine Rechtsberatung.
 - Gespeichert wird sie als `datenschutz.md` im Datenordner (unter Proxmox `/var/lib/kiosk`).
+
+**Tägliche Sicherung**
+- Der Kiosk sichert die Datenbank jeden Tag automatisch nach `backups/taeglich-JJJJMMTT.db` (unter Proxmox `/var/lib/kiosk/backups`).
+- Aufbewahrt werden die letzten 14 Tage; ältere tägliche Sicherungen werden gelöscht. Die Sicherungen vor Updates bleiben erhalten.
+- Wiederherstellen: Dienst stoppen (`systemctl stop kiosk`), gewünschte Sicherung nach `/var/lib/kiosk/kiosk.db` kopieren, Dienst starten.
+- Tipp: Den Ordner `backups` zusätzlich ab und zu außerhalb des Containers sichern (z. B. Proxmox-Backup des Containers).

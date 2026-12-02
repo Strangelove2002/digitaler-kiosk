@@ -110,6 +110,48 @@ public class StockService
             $"{packs} × {name} à {perPack} Stück für {total:0.00} € (≈ {unit:0.00} € je Stück)"));
     }
 
+    /// <summary>
+    /// Einkaufspreis einer Charge korrigieren (z. B. Tippfehler beim Einbuchen). Gilt für den Rest der Charge;
+    /// bereits verkaufte Stück behalten in der Auswertung den alten Preis. Ist es die neueste Charge und war ihr
+    /// Preis auch der hinterlegte Einkaufspreis, wird dieser mitkorrigiert.
+    /// </summary>
+    public async Task<Result<(StockBatch Batch, int AlreadySold)>> CorrectBatchCostAsync(int batchId, decimal unitCost, string actor)
+    {
+        if (unitCost is < 0 or > 100_000) return Result<(StockBatch, int)>.Fail("Bitte einen gültigen Einkaufspreis eingeben.");
+        unitCost = Math.Round(unitCost, 2, MidpointRounding.AwayFromZero);
+        await using var db = _factory.CreateDbContext();
+        var b = await db.StockBatches.FirstOrDefaultAsync(x => x.Id == batchId);
+        if (b is null) return Result<(StockBatch, int)>.Fail("Charge nicht gefunden.");
+        if (b.UnitCost == unitCost) return Result<(StockBatch, int)>.Fail("Der Preis ist unverändert.");
+        var a = await db.Articles.FirstAsync(x => x.Id == b.ArticleId);
+        var old = b.UnitCost;
+        b.UnitCost = unitCost;
+
+        // Zugehörige Lagerbewegung (Wareneingang) mitkorrigieren, damit die Liste stimmt
+        var from = b.ReceivedAt.AddSeconds(-10);
+        var to = b.ReceivedAt.AddSeconds(10);
+        var move = await db.StockMovements
+            .Where(m => m.ArticleId == b.ArticleId && m.Quantity == b.Quantity && m.CreatedAt >= from && m.CreatedAt <= to)
+            .OrderBy(m => m.Id).FirstOrDefaultAsync();
+        if (move is not null && move.UnitCost == old) move.UnitCost = unitCost;
+
+        var newest = await db.StockBatches.Where(x => x.ArticleId == b.ArticleId)
+            .OrderByDescending(x => x.ReceivedAt).ThenByDescending(x => x.Id).Select(x => x.Id).FirstAsync();
+        if (newest == b.Id && a.PurchasePrice == old)
+        {
+            a.PurchasePrice = unitCost;
+            a.Version++;
+            db.PurchasePriceHistory.Add(new PurchasePriceChange { ArticleId = a.Id, Price = unitCost, Actor = actor });
+        }
+        var sold = b.Quantity - b.Remaining;
+        Audit.Add(db, actor, "Charge korrigiert", a, amount: unitCost, details:
+            $"Charge vom {KioskTime.ToLocal(DateTime.SpecifyKind(b.ReceivedAt, DateTimeKind.Utc)):dd.MM.yyyy}: "
+            + $"{(old is null ? "–" : $"{old:0.00}")} → {unitCost:0.00} je Stück"
+            + (sold > 0 ? $"; {sold} Stück waren schon verkauft (bleiben mit altem Preis)" : ""));
+        await db.SaveChangesAsync();
+        return Result<(StockBatch, int)>.Success((b, sold));
+    }
+
     /// <summary>Chargen eines Artikels, neueste zuerst; standardmäßig nur noch vorhandene.</summary>
     public async Task<List<StockBatch>> GetBatchesAsync(int articleId, bool includeEmpty = false)
     {

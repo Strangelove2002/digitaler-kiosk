@@ -425,7 +425,9 @@ foreach (var f in new[] { supPath, supPath + "-wal", supPath + "-shm" })
 // Paket 5: Chargen (FIFO), Gebinde und Bewertungen (eigene Datenbank)
 // =====================================================================
 Console.WriteLine("\n--- Chargen und Bewertungen ---");
-var fPath = Path.Combine(Path.GetTempPath(), $"kiosk-fifo-{Guid.NewGuid():N}.db");
+var fDir = Path.Combine(Path.GetTempPath(), $"kiosk-fifo-{Guid.NewGuid():N}");
+Directory.CreateDirectory(fDir);
+var fPath = Path.Combine(fDir, "kiosk.db");
 var fFactory = new KioskDbContextFactory(DatabaseBootstrapper.BuildOptions(fPath));
 await using (var db = fFactory.CreateDbContext()) await DatabaseBootstrapper.InitializeAsync(db, passwords);
 var fArticles = new ArticleService(fFactory);
@@ -468,6 +470,15 @@ Check("Gebinde: ungültige Angaben abgelehnt",
 var packBook = await fStock.BookAsync(cola.Id, MovementType.Wareneingang, pack.Value.Quantity, null, "admin", pack.Value.UnitCost, pack.Value.Note);
 Check("Kasten einbuchen: Bestand 47, Charge mit Gebinde-Info",
     packBook.Ok && await StockOf(cola.Id) == 47 && (await fStock.GetBatchesAsync(cola.Id)).Any(b => b.Note!.Contains("Kasten") && b.Remaining == 40));
+var kastenBatch = (await fStock.GetBatchesAsync(cola.Id)).First(b => b.Note!.Contains("Kasten"));
+var corr = await fStock.CorrectBatchCostAsync(kastenBatch.Id, 0.85m, "admin");
+Check("Charge korrigieren: 0,80 → 0,85", corr.Ok && corr.Value.AlreadySold == 0
+    && (await fStock.GetBatchesAsync(cola.Id)).Single(b => b.Id == kastenBatch.Id).UnitCost == 0.85m);
+Check("… neueste Charge: hinterlegter Einkaufspreis und Lagerbewegung mitkorrigiert",
+    (await fArticles.ListAsync()).Single(a => a.Id == cola.Id).PurchasePrice == 0.85m
+    && (await fStock.GetMovementsAsync(cola.Id)).First(m => m.Quantity == 40).UnitCost == 0.85m);
+Check("Charge korrigieren: unverändert oder negativ abgelehnt",
+    !(await fStock.CorrectBatchCostAsync(kastenBatch.Id, 0.85m, "admin")).Ok && !(await fStock.CorrectBatchCostAsync(kastenBatch.Id, -1m, "admin")).Ok);
 Check("Negativer Einkaufspreis wird abgelehnt", !(await fStock.BookAsync(cola.Id, MovementType.Wareneingang, 1, null, "admin", -1m)).Ok);
 var inv = await fStock.BookAsync(cola.Id, MovementType.Inventurkorrektur, -5, "Inventur", "admin");
 Check("Inventur minus verbraucht Chargen (Summe = Bestand 42)", inv.Ok && await BatchSum(cola.Id) == 42 && await StockOf(cola.Id) == 42);
@@ -494,9 +505,30 @@ Check("Admin löscht Bewertung", (await fRatings.DeleteAsync(rid, "admin")).Ok
     && (await fRatings.GetForArticleAsync(cola.Id)).All(r => r.UserId != rater));
 Check("Eigene Bewertung löschen", (await fRatings.RateAsync(rater, cola.Id, 3, null)).Ok
     && (await fRatings.DeleteOwnAsync(rater, cola.Id)).Ok && !await fRatings.HasRatedAsync(rater));
+// Tägliche Sicherung
+var bDir = DailyBackup.BackupFolder(fPath);
+Directory.CreateDirectory(bDir);
+File.WriteAllText(Path.Combine(bDir, "taeglich-20200101.db"), "alt");
+File.WriteAllText(Path.Combine(bDir, "vor-update-v4-20200101-120000.db"), "update");
+var today = new DateTime(2026, 12, 2);
+var made = await DailyBackup.RunAsync(fPath, today);
+Check("Tägliche Sicherung angelegt", made is not null && File.Exists(made) && new FileInfo(made).Length > 0);
+Check("… pro Tag nur eine Sicherung", await DailyBackup.RunAsync(fPath, today) is null);
+Check("… älter als 14 Tage gelöscht, Update-Sicherungen bleiben",
+    !File.Exists(Path.Combine(bDir, "taeglich-20200101.db")) && File.Exists(Path.Combine(bDir, "vor-update-v4-20200101-120000.db")));
+await DailyBackup.RunAsync(fPath, today.AddDays(13));
+Check("… 14 Tage später ist die erste noch da", File.Exists(made!));
+await DailyBackup.RunAsync(fPath, today.AddDays(14));
+Check("… danach wird sie gelöscht", !File.Exists(made!));
+await using (var bcon = new SqliteConnection($"Data Source={Path.Combine(bDir, "taeglich-20261216.db")};Pooling=False"))
+{
+    await bcon.OpenAsync();
+    await using var bcmd = bcon.CreateCommand();
+    bcmd.CommandText = "SELECT COUNT(*) FROM Articles";
+    Check("Sicherung ist eine lesbare Datenbank", Convert.ToInt32(await bcmd.ExecuteScalarAsync()) >= 1);
+}
 SqliteConnection.ClearAllPools();
-foreach (var f in new[] { fPath, fPath + "-wal", fPath + "-shm" })
-    try { File.Delete(f); } catch { /* egal */ }
+try { Directory.Delete(fDir, true); } catch { /* egal */ }
 
 // =====================================================================
 // Paket 1: Rechte und Upload über echte HTTP-Aufrufe

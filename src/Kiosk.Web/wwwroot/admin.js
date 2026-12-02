@@ -458,13 +458,17 @@ async function aStock() {
       const value = batches.reduce((t, b) => t + (b.unitCost ?? (a && a.purchasePrice) ?? 0) * b.remaining, 0);
       batchPanel.append(h('div', { class: 'headrow section' }, h('h3', {}, `Chargen: ${a ? a.name : ''}`),
         h('span', { class: 'muted small' }, `Warenwert ${eur.format(value)} · verkauft wird die älteste zuerst`)),
-        batches.length ? table(['Eingang', 'Noch da', 'Von', 'EK je Stück', 'Info'],
+        batches.length ? table(['Eingang', 'Noch da', 'Von', 'EK je Stück', 'Info', ''],
           batches.map((b, i) => h('tr', { class: i === batches.length - 1 ? 'next' : '' },
             h('td', { class: 'nowrap' }, dt.format(new Date(b.receivedAt))),
             h('td', { class: 'num' }, h('strong', {}, b.remaining), i === batches.length - 1 ? h('span', { class: 'tag ok' }, 'als Nächstes') : ''),
             h('td', { class: 'num' }, b.quantity),
             h('td', { class: 'num' }, b.unitCost != null ? eur.format(b.unitCost) : h('span', { class: 'muted' }, '–')),
-            h('td', {}, b.note || ''))))
+            h('td', {}, b.note || ''),
+            h('td', {}, h('button', {
+              class: 'btn small', type: 'button', title: 'Einkaufspreis dieser Charge korrigieren',
+              onclick: () => correctBatch(b, a)
+            }, 'Preis korrigieren')))))
           : h('p', { class: 'muted' }, 'Kein Bestand vorhanden.'));
     } catch { /* Chargen sind nur eine Zusatzinfo */ }
   }
@@ -1442,4 +1446,23 @@ function supplierList(suppliers) {
         h('td', { class: 'num' }, s.pendingRequests),
         h('td', { class: 'num' + (s.openAmount > 0 ? ' warn' : '') }, eur.format(s.openAmount)),
         h('td', { class: 'num' }, eur.format(s.paidAmount))))));
+}
+
+
+/** Einkaufspreis einer Charge korrigieren (z. B. Tippfehler beim Einbuchen). */
+async function correctBatch(b, a) {
+  const sold = b.quantity - b.remaining;
+  const input = window.prompt(
+    `Neuer Einkaufspreis je Stück für die Charge vom ${dt.format(new Date(b.receivedAt))}`
+    + (sold > 0 ? `\n\nHinweis: ${sold} Stück daraus sind schon verkauft und behalten in der Auswertung den alten Preis.` : ''),
+    b.unitCost != null ? moneyInput(b.unitCost) : (a && a.purchasePrice != null ? moneyInput(a.purchasePrice) : ''));
+  if (input === null) return;
+  const v = parseMoney(input);
+  if (!(v >= 0)) { toast('Bitte einen gültigen Preis eingeben.'); return; }
+  try {
+    await api(`/admin/batches/${b.id}/cost`, 'POST', { unitCost: v });
+    toast(`Charge korrigiert: ${eur.format(v)} je Stück.`);
+    if (a) adm.stockArticle = String(a.id);
+    aStock();
+  } catch (e) { report(e); }
 }
