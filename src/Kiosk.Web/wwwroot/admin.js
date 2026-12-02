@@ -397,7 +397,9 @@ async function aStock() {
     qty.min = correction ? '' : '1';
     hint.textContent = correction
       ? 'Positive Zahl erhöht, negative verringert den Bestand (z. B. -2).'
-      : receive ? 'Menge wird zum Bestand addiert.' : 'Wird vom Bestand abgezogen – älteste Charge zuerst.';
+      : receive ? 'Menge wird zum Bestand addiert.'
+      : t === '2' ? 'Wird abgezogen und zählt in der Auswertung zum Umsatz (aktueller Verkaufspreis).'
+      : 'Wird vom Bestand abgezogen – älteste Charge zuerst.';
     modeRow.replaceChildren(...(receive ? [modeBtn('single', 'Einzeln'), modeBtn('pack', '📦 Kasten / Packung')] : []));
     const pack = receive && adm.stockMode === 'pack';
     qtyLabel.style.display = pack ? 'none' : '';
@@ -1209,7 +1211,7 @@ async function aReport() {
       h('button', { class: 'btn primary', type: 'submit' }, 'Anzeigen')),
     r.notes.map((n) => h('div', { class: 'alert' }, h('strong', {}, '⚠ '), n)),
     h('div', { class: 'kpis' },
-      kpi('Umsatz', eur.format(r.revenue), '', `${r.orders} Bestellungen · ${r.itemsSold} Stück`),
+      kpi('Umsatz', eur.format(r.revenue), '', `${r.orders} Bestellungen · ${r.itemsSold} Stück${r.manualSales ? ` (davon ${r.manualSales} im Lager verkauft)` : ''}`),
       kpi('Wareneinsatz', eur.format(r.cost)),
       kpi('Rohgewinn', eur.format(r.grossProfit), signCls(r.grossProfit), `Marge ${pctFmt(r.marginPercent)}`),
       kpi('Rabatte durch Angebote', eur.format(r.discountGiven)),

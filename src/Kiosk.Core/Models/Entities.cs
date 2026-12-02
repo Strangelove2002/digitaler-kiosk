@@ -155,6 +155,8 @@ public class StockMovement
     public int? OrderId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     /// <summary>Einkaufspreis je Stück zum Buchungszeitpunkt (für Abschreibungen bei Schwund/Inventur).</summary>
+    /// <summary>Nur manuelle Verkäufe (ohne Bestellung): Verkaufspreis je Stück zum Buchungszeitpunkt.</summary>
+    public decimal? UnitPrice { get; set; }
     public decimal? UnitCost { get; set; }
 }
 

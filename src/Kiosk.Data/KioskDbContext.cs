@@ -66,6 +66,7 @@ public class KioskDbContext : DbContext
         {
             e.HasIndex(x => x.CreatedAt);
             e.Property(x => x.UnitCost).HasConversion(centsNullable);
+            e.Property(x => x.UnitPrice).HasConversion(centsNullable);
             e.HasOne(x => x.Article).WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Restrict);
         });
 

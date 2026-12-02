@@ -155,6 +155,10 @@ public static class SchemaMigrator
                 WHERE "Stock" > 0 AND NOT EXISTS (SELECT 1 FROM "StockBatches" b WHERE b."ArticleId" = a."Id");
                 """);
         }),
+        (6, "Verkaufspreis bei manuellen Verkäufen", async (c, tx) =>
+        {
+            await AddColumnAsync(c, tx, "StockMovements", "UnitPrice", "INTEGER NULL");
+        }),
     };
 
     public static int LatestVersion => Steps[^1].Version;

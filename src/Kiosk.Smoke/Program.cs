@@ -105,7 +105,7 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
         ALTER TABLE StockMovements DROP COLUMN UnitCost; DROP TABLE PurchasePriceHistory; DROP TABLE Favorites;
         DROP TABLE SupplierPayables; DROP TABLE SupplierRequests;
         ALTER TABLE Users DROP COLUMN IsOwner; ALTER TABLE Users DROP COLUMN IsSupplier;
-        DROP TABLE StockBatches; DROP TABLE Ratings;
+        DROP TABLE StockBatches; DROP TABLE Ratings; ALTER TABLE StockMovements DROP COLUMN UnitPrice;
         PRAGMA user_version = 0;
         """;
     await cmd.ExecuteNonQueryAsync();
@@ -142,6 +142,8 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
     Check("Migration: Lieferanten-Spalten und -Tabellen vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 5);
     cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('StockBatches','Ratings')";
     Check("Migration: Chargen- und Bewertungstabellen vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 2);
+    cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('StockMovements') WHERE name = 'UnitPrice'";
+    Check("Migration: Verkaufspreis bei Lagerbewegungen vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 1);
     cmd.CommandText = "SELECT COALESCE(SUM(Remaining), 0) FROM StockBatches";
     Check("Migration: vorhandener Bestand wird zur ersten Charge (7 Stück)", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 7);
     cmd.CommandText = "SELECT COUNT(*) FROM Users WHERE IsOwner = 1 AND Role = 1";
@@ -312,6 +314,14 @@ var chipsRow = rep.Articles.First(a => a.ArticleId == chips.Id);
 Check("Auswertung je Artikel: Chips 5 Stück, Rohgewinn 2,20", chipsRow.Quantity == 5 && chipsRow.GrossProfit == 2.20m && chipsRow.WriteOff == 3.00m);
 Check("Auswertung: Verlauf ergibt dieselbe Summe", rep.Buckets.Sum(b => b.Revenue) == rep.Revenue);
 Check("Bestseller: Chips vor Kaugummi", (await reports.GetBestsellerIdsAsync()).FirstOrDefault() == chips.Id);
+await rStock.BookAsync(chips.Id, MovementType.Verkauf, 2, "bar verkauft", "admin");             // 2 × 1,40 (Angebot), EK 1,50
+var rep2 = await reports.GetProfitReportAsync(DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1));
+Check("Manueller Lager-Verkauf zählt: Umsatz 12,60, 8 Stück, davon 2 manuell, weiter 3 Bestellungen",
+    rep2.Revenue == 12.60m && rep2.ItemsSold == 8 && rep2.ManualSales == 2 && rep2.Orders == 3);
+Check("… Wareneinsatz 9,60 und Verlust unter EK 0,40", rep2.Cost == 9.60m && rep2.LossBelowCost == 0.40m);
+Check("… im Artikel und im Verlauf enthalten, kein alter Hinweis mehr",
+    rep2.Articles.First(a => a.ArticleId == chips.Id).Quantity == 7 && rep2.Buckets.Sum(b => b.Revenue) == rep2.Revenue
+    && !rep2.Notes.Any(n => n.Contains("nicht im Umsatz")));
 
 Check("Favorit setzen", await favs.SetAsync(cleo, gum.Id, true) && await favs.SetAsync(cleo, gum.Id, true));
 Check("Favoriten gelten nur für den eigenen Nutzer",

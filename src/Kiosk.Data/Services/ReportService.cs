@@ -22,16 +22,22 @@ public record ProfitReport(DateTime FromUtc, DateTime ToUtc, ReportGranularity G
     decimal Revenue, decimal Cost, decimal GrossProfit, decimal? MarginPercent, decimal DiscountGiven,
     decimal LossBelowCost, decimal WriteOff, decimal NetResult, int Orders, int ItemsSold, int ItemsWithoutCost,
     decimal RevenueWithoutCost, List<ReportArticleRow> Articles, List<CalculationRow> Calculation,
-    List<ReportBucket> Buckets, List<string> Notes);
+    List<ReportBucket> Buckets, List<string> Notes, int ManualSales = 0);
+
+/// <summary>Ein Verkauf: Bestellposition oder manueller Lager-Verkauf (OrderId = null).</summary>
+internal record Sale(DateTime At, int? OrderId, int ArticleId, string Name, int Quantity, decimal UnitPrice,
+    decimal LineTotal, decimal? UnitCost, decimal Discount);
 
 /// <summary>
 /// Gewinn-/Verlust-Auswertung. Grundlage sind die in den Bestellpositionen festgeschriebenen Preise
-/// (Verkaufspreis und Einkaufspreis zum Verkaufszeitpunkt), nicht die heutigen Preise.
+/// (Verkaufspreis und Einkaufspreis zum Verkaufszeitpunkt), nicht die heutigen Preise. Manuelle
+/// Lager-Verkäufe (ohne Bestellung) zählen mit dem bei der Buchung gespeicherten Verkaufspreis mit.
 /// Stornierte Bestellungen zählen nicht. Abschreibungen entstehen durch Schwund, Eigenverbrauch und
 /// Inventurdifferenzen (bewertet mit dem Einkaufspreis zum Buchungszeitpunkt).
 /// </summary>
 public class ReportService
 {
+    private static readonly System.Globalization.CultureInfo De = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
     private static readonly MovementType[] WriteOffTypes = { MovementType.Schwund, MovementType.Eigenverbrauch, MovementType.Inventurkorrektur };
 
     private readonly IDbContextFactory<KioskDbContext> _factory;
@@ -54,16 +60,29 @@ public class ReportService
         var articles = await db.Articles.AsNoTracking().Include(a => a.Category).ToListAsync();
         var byId = articles.ToDictionary(a => a.Id);
 
-        var items = orders.SelectMany(o => o.Items.Select(i => (Order: o, Item: i))).ToList();
+        // Verkäufe = Bestellpositionen + manuelle Lager-Verkäufe (ohne Bestellung)
+        var sales = orders.SelectMany(o => o.Items.Select(i => new Sale(o.CreatedAt, o.Id, i.ArticleId, i.ArticleName,
+            i.Quantity, i.UnitPrice, i.LineTotal, i.UnitCost, i.LineDiscount))).ToList();
+        var manual = movements.Where(m => m.Type == MovementType.Verkauf && m.OrderId is null && m.Quantity < 0).ToList();
+        var manualWithoutPrice = 0;
+        foreach (var m in manual)
+        {
+            byId.TryGetValue(m.ArticleId, out var art);
+            var price = m.UnitPrice ?? art?.Price ?? 0m;   // ältere Buchungen: heutiger regulärer Preis
+            if (m.UnitPrice is null) manualWithoutPrice += -m.Quantity;
+            sales.Add(new Sale(m.CreatedAt, null, m.ArticleId, art?.Name ?? $"Artikel {m.ArticleId}", -m.Quantity, price,
+                price * -m.Quantity, m.UnitCost, 0m));
+        }
+        var manualQty = manual.Sum(m => -m.Quantity);
 
         // ---------- Summen ----------
-        var revenue = items.Sum(x => x.Item.LineTotal);
-        var known = items.Where(x => x.Item.UnitCost is not null).ToList();
-        var cost = known.Sum(x => x.Item.UnitCost!.Value * x.Item.Quantity);
-        var revenueKnown = known.Sum(x => x.Item.LineTotal);
+        var revenue = sales.Sum(x => x.LineTotal);
+        var known = sales.Where(x => x.UnitCost is not null).ToList();
+        var cost = known.Sum(x => x.UnitCost!.Value * x.Quantity);
+        var revenueKnown = known.Sum(x => x.LineTotal);
         var gross = revenueKnown - cost;
-        var discount = items.Sum(x => x.Item.LineDiscount);
-        var lossBelowCost = known.Sum(x => Math.Max(0, x.Item.UnitCost!.Value - x.Item.UnitPrice) * x.Item.Quantity);
+        var discount = sales.Sum(x => x.Discount);
+        var lossBelowCost = known.Sum(x => Math.Max(0, x.UnitCost!.Value - x.UnitPrice) * x.Quantity);
 
         var writeOffMoves = movements.Where(m => WriteOffTypes.Contains(m.Type)).ToList();
         // Abgang (negative Menge) = Verlust, Inventur-Zugang (positive Menge) = Gewinn
@@ -71,33 +90,32 @@ public class ReportService
         var writeOff = writeOffMoves.Sum(m => WriteOffValue(m));
 
         var notes = new List<string>();
-        var withoutCost = items.Where(x => x.Item.UnitCost is null).ToList();
-        var revenueWithoutCost = withoutCost.Sum(x => x.Item.LineTotal);
+        var withoutCost = sales.Where(x => x.UnitCost is null).ToList();
+        var revenueWithoutCost = withoutCost.Sum(x => x.LineTotal);
         if (withoutCost.Count > 0)
-            notes.Add($"{withoutCost.Sum(x => x.Item.Quantity)} verkaufte Stück ({revenueWithoutCost:0.00} € Umsatz) hatten keinen Einkaufspreis " +
+            notes.Add($"{withoutCost.Sum(x => x.Quantity)} verkaufte Stück ({revenueWithoutCost.ToString("0.00", De)} € Umsatz) hatten keinen Einkaufspreis " +
                       "und sind deshalb nicht im Rohgewinn enthalten. Einkaufspreise beim Artikel hinterlegen.");
         var writeOffWithoutCost = writeOffMoves.Where(m => m.UnitCost is null).Sum(m => Math.Abs(m.Quantity));
         if (writeOffWithoutCost > 0)
             notes.Add($"{writeOffWithoutCost} Stück Schwund/Eigenverbrauch/Inventurdifferenz ohne Einkaufspreis konnten nicht bewertet werden.");
-        var manualSales = movements.Where(m => m.Type == MovementType.Verkauf && m.OrderId is null).Sum(m => -m.Quantity);
-        if (manualSales > 0)
-            notes.Add($"{manualSales} Stück wurden im Lager manuell als „Verkauf“ ausgebucht. Diese sind nicht im Umsatz enthalten, " +
-                      "nur Bestellungen zählen.");
+        if (manualWithoutPrice > 0)
+            notes.Add($"{manualWithoutPrice} Stück wurden vor dem Update manuell als „Verkauf“ gebucht. Dafür war kein Verkaufspreis gespeichert – " +
+                      "sie sind mit dem heutigen regulären Preis im Umsatz enthalten.");
 
         // ---------- je Artikel ----------
-        var articleIds = items.Select(x => x.Item.ArticleId).Concat(writeOffMoves.Select(m => m.ArticleId)).Distinct();
+        var articleIds = sales.Select(x => x.ArticleId).Concat(writeOffMoves.Select(m => m.ArticleId)).Distinct();
         var rows = articleIds.Select(id =>
         {
-            var its = items.Where(x => x.Item.ArticleId == id).Select(x => x.Item).ToList();
+            var its = sales.Where(x => x.ArticleId == id).ToList();
             var kn = its.Where(i => i.UnitCost is not null).ToList();
             var rKnown = kn.Sum(i => i.LineTotal);
             var c = kn.Sum(i => i.UnitCost!.Value * i.Quantity);
             var wo = writeOffMoves.Where(m => m.ArticleId == id).ToList();
             byId.TryGetValue(id, out var art);
-            return new ReportArticleRow(id, art?.Name ?? its.FirstOrDefault()?.ArticleName ?? $"Artikel {id}",
+            return new ReportArticleRow(id, art?.Name ?? its.FirstOrDefault()?.Name ?? $"Artikel {id}",
                 art?.Category?.Name ?? "", its.Sum(i => i.Quantity), its.Sum(i => i.LineTotal), c, rKnown - c,
                 Percent(rKnown - c, rKnown), its.Where(i => i.UnitCost is null).Sum(i => i.Quantity),
-                its.Sum(i => i.LineDiscount), kn.Sum(i => Math.Max(0, i.UnitCost!.Value - i.UnitPrice) * i.Quantity),
+                its.Sum(i => i.Discount), kn.Sum(i => Math.Max(0, i.UnitCost!.Value - i.UnitPrice) * i.Quantity),
                 wo.Sum(m => -m.Quantity), wo.Sum(m => WriteOffValue(m)));
         }).OrderByDescending(r => r.GrossProfit).ThenByDescending(r => r.Revenue).ToList();
 
@@ -116,8 +134,8 @@ public class ReportService
 
         // ---------- Verlauf ----------
         var gran = granularity == ReportGranularity.Auto ? AutoGranularity(fromUtc, toUtc) : granularity;
-        var buckets = items
-            .GroupBy(x => BucketStart(KioskTime.ToLocal(x.Order.CreatedAt), gran))
+        var buckets = sales
+            .GroupBy(x => BucketStart(KioskTime.ToLocal(x.At), gran))
             .ToDictionary(g => g.Key, g => g.ToList());
         var bucketList = new List<ReportBucket>();
         var startLocal = BucketStart(KioskTime.ToLocal(fromUtc), gran);
@@ -126,15 +144,15 @@ public class ReportService
         {
             buckets.TryGetValue(b, out var its);
             its ??= new();
-            var kn = its.Where(x => x.Item.UnitCost is not null).ToList();
-            var c = kn.Sum(x => x.Item.UnitCost!.Value * x.Item.Quantity);
-            bucketList.Add(new ReportBucket(b, Label(b, gran), its.Sum(x => x.Item.LineTotal), c,
-                kn.Sum(x => x.Item.LineTotal) - c, its.Select(x => x.Order.Id).Distinct().Count()));
+            var kn = its.Where(x => x.UnitCost is not null).ToList();
+            var c = kn.Sum(x => x.UnitCost!.Value * x.Quantity);
+            bucketList.Add(new ReportBucket(b, Label(b, gran), its.Sum(x => x.LineTotal), c,
+                kn.Sum(x => x.LineTotal) - c, its.Where(x => x.OrderId is not null).Select(x => x.OrderId).Distinct().Count()));
         }
 
         return new ProfitReport(fromUtc, toUtc, gran, revenue, cost, gross, Percent(gross, revenueKnown), discount,
-            lossBelowCost, writeOff, gross - writeOff, orders.Count, items.Sum(x => x.Item.Quantity),
-            withoutCost.Sum(x => x.Item.Quantity), revenueWithoutCost, rows, calc, bucketList, notes);
+            lossBelowCost, writeOff, gross - writeOff, orders.Count, sales.Sum(x => x.Quantity),
+            withoutCost.Sum(x => x.Quantity), revenueWithoutCost, rows, calc, bucketList, notes, manualQty);
     }
 
     /// <summary>Meistverkaufte Artikel (Stückzahl) der letzten Tage, für „Beliebt“ im Shop.</summary>

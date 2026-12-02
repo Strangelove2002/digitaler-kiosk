@@ -79,7 +79,9 @@ public class StockService
         {
             ArticleId = a.Id, Type = type, Quantity = delta, StockAfter = newStock,
             Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(), Actor = actor,
-            UnitCost = moveCost
+            UnitCost = moveCost,
+            // Manueller Verkauf zählt in der Auswertung zum Umsatz – mit dem Preis, der gerade gilt (inkl. Angebot)
+            UnitPrice = type == MovementType.Verkauf ? a.CurrentPrice(DateTime.UtcNow) : null
         });
 
         var action = type == MovementType.Inventurkorrektur ? "Inventurkorrektur" : delta > 0 ? "Einbuchung" : "Ausbuchung";
