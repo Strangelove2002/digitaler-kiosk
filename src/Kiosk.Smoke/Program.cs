@@ -106,6 +106,7 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
         DROP TABLE SupplierPayables; DROP TABLE SupplierRequests;
         ALTER TABLE Users DROP COLUMN IsOwner; ALTER TABLE Users DROP COLUMN IsSupplier;
         DROP TABLE StockBatches; DROP TABLE Ratings; ALTER TABLE StockMovements DROP COLUMN UnitPrice;
+        DROP TABLE WishLikes; DROP TABLE Wishes;
         PRAGMA user_version = 0;
         """;
     await cmd.ExecuteNonQueryAsync();
@@ -144,6 +145,8 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
     Check("Migration: Chargen- und Bewertungstabellen vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 2);
     cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('StockMovements') WHERE name = 'UnitPrice'";
     Check("Migration: Verkaufspreis bei Lagerbewegungen vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 1);
+    cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('Wishes','WishLikes')";
+    Check("Migration: Wunschliste vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 2);
     cmd.CommandText = "SELECT COALESCE(SUM(Remaining), 0) FROM StockBatches";
     Check("Migration: vorhandener Bestand wird zur ersten Charge (7 Stück)", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 7);
     cmd.CommandText = "SELECT COUNT(*) FROM Users WHERE IsOwner = 1 AND Role = 1";
@@ -314,6 +317,8 @@ var chipsRow = rep.Articles.First(a => a.ArticleId == chips.Id);
 Check("Auswertung je Artikel: Chips 5 Stück, Rohgewinn 2,20", chipsRow.Quantity == 5 && chipsRow.GrossProfit == 2.20m && chipsRow.WriteOff == 3.00m);
 Check("Auswertung: Verlauf ergibt dieselbe Summe", rep.Buckets.Sum(b => b.Revenue) == rep.Revenue);
 Check("Bestseller: Chips vor Kaugummi", (await reports.GetBestsellerIdsAsync()).FirstOrDefault() == chips.Id);
+Check("Bestseller: höchstens 5, nur aus dem laufenden Monat",
+    (await reports.GetBestsellerIdsAsync()).Count <= 5 && (await reports.GetBestsellerIdsAsync(utcNow: DateTime.UtcNow.AddMonths(1).AddDays(5))).Count == 0);
 await rStock.BookAsync(chips.Id, MovementType.Verkauf, 2, "bar verkauft", "admin");             // 2 × 1,40 (Angebot), EK 1,50
 var rep2 = await reports.GetProfitReportAsync(DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1));
 Check("Manueller Lager-Verkauf zählt: Umsatz 12,60, 8 Stück, davon 2 manuell, weiter 3 Bestellungen",
@@ -515,6 +520,29 @@ Check("Admin löscht Bewertung", (await fRatings.DeleteAsync(rid, "admin")).Ok
     && (await fRatings.GetForArticleAsync(cola.Id)).All(r => r.UserId != rater));
 Check("Eigene Bewertung löschen", (await fRatings.RateAsync(rater, cola.Id, 3, null)).Ok
     && (await fRatings.DeleteOwnAsync(rater, cola.Id)).Ok && !await fRatings.HasRatedAsync(rater));
+// Wünsche
+var fWishes = new WishService(fFactory);
+var w1 = await fWishes.CreateAsync(rater, "Club Mate", "die normale");
+Check("Wunsch eintragen", w1.Ok);
+Check("… gleicher Wunsch (andere Schreibweise) wird abgelehnt", !(await fWishes.CreateAsync(fifoBuyer, "  club   MATE ", null)).Ok);
+Check("… leerer oder zu langer Wunsch abgelehnt",
+    !(await fWishes.CreateAsync(rater, " ", null)).Ok && !(await fWishes.CreateAsync(rater, new string('x', 81), null)).Ok);
+Check("Eigenen Wunsch nicht liken", !(await fWishes.LikeAsync(rater, w1.Value!.Id, true)).Ok);
+var lk = await fWishes.LikeAsync(fifoBuyer, w1.Value.Id, true);
+Check("Fremden Wunsch liken (doppelt zählt einmal)", lk.Ok && (await fWishes.LikeAsync(fifoBuyer, w1.Value.Id, true)).Value == 1);
+var w2 = await fWishes.CreateAsync(fifoBuyer, "Haribo", null);
+var wl = await fWishes.ListAsync(fifoBuyer);
+Check("Liste: meiste Likes zuerst, mit „von mir geliked“",
+    wl[0].Wish.Id == w1.Value.Id && wl[0].Likes == 1 && wl[0].LikedByMe && wl[0].Wish.User?.Username == "rita" && !wl[1].LikedByMe);
+Check("Like zurücknehmen", (await fWishes.LikeAsync(fifoBuyer, w1.Value.Id, false)).Value == 0);
+for (var i = 0; i < 4; i++) await fWishes.CreateAsync(rater, $"Wunsch {i}", null);
+Check("Höchstens 5 offene Wünsche je Person", !(await fWishes.CreateAsync(rater, "Wunsch 6", null)).Ok);
+Check("Fremden Wunsch nicht löschen (ohne Admin)", !(await fWishes.DeleteAsync(rater, false, w2.Value!.Id, "rita")).Ok);
+Check("Admin markiert als erfüllt; dann kein Like mehr",
+    (await fWishes.SetDoneAsync(w1.Value.Id, true, "admin")).Ok && !(await fWishes.LikeAsync(fifoBuyer, w1.Value.Id, true)).Ok);
+Check("Eigenen Wunsch löschen", (await fWishes.DeleteAsync(fifoBuyer, false, w2.Value.Id, "fifo")).Ok
+    && (await fWishes.ListAsync(rater)).All(v => v.Wish.Id != w2.Value.Id));
+
 // Tägliche Sicherung
 var bDir = DailyBackup.BackupFolder(fPath);
 Directory.CreateDirectory(bDir);
@@ -547,7 +575,7 @@ Console.WriteLine("\n--- Rechte und Upload (HTTP) ---");
 var webDataDir = Path.Combine(Path.GetTempPath(), $"kiosk-web-{Guid.NewGuid():N}");
 var avatarDir = Path.Combine(webDataDir, "avatars");
 await using (var host = new KioskWebHost(articles, orders, users, stock, new AuditService(factory), new AvatarStore(avatarDir), new DebtService(factory),
-    new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock), new RatingService(factory)))
+    new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock), new RatingService(factory), new WishService(factory)))
 {
     var started = await host.StartAsync(new ServerSettings { Port = 5199, LanAccess = false });
     Check("Testserver startet auf Port 5199" + (started.Ok ? "" : $" ({started.Error})"), started.Ok);
@@ -766,6 +794,25 @@ await using (var host = new KioskWebHost(articles, orders, users, stock, new Aud
             && b.GetProperty("unitCost").GetDecimal() == 0.80m));
         Check("Rechte: Kunde sieht keine Chargen",
             (await customer.GetAsync($"/api/admin/articles/{clubMate}/batches")).StatusCode == HttpStatusCode.Forbidden);
+
+        var wishRes = await customer.PostAsJsonAsync("/api/wishes", new { name = "Mate Eistee", note = "Pfirsich" });
+        var wishId = (await wishRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        Check("Wunsch über HTTP eintragen", wishRes.IsSuccessStatusCode);
+        Check("Eigenen Wunsch über HTTP nicht liken",
+            (await customer.PostAsJsonAsync($"/api/wishes/{wishId}/like", new { value = true })).StatusCode == HttpStatusCode.BadRequest);
+        var likeRes = await dora.PostAsJsonAsync($"/api/wishes/{wishId}/like", new { value = true });
+        Check("Dora liked den Wunsch", likeRes.IsSuccessStatusCode
+            && (await likeRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("likes").GetInt32() == 1);
+        var wl2 = (await dora.GetFromJsonAsync<JsonElement>("/api/wishes")).EnumerateArray().First(w => w.GetProperty("id").GetInt32() == wishId);
+        Check("Wunschliste zeigt Profil, Likes und „von mir geliked“",
+            wl2.GetProperty("userId").GetInt32() == userId && wl2.GetProperty("likes").GetInt32() == 1
+            && wl2.GetProperty("likedByMe").GetBoolean() && !wl2.GetProperty("isMine").GetBoolean());
+        Check("Rechte: Dora kann Annas Wunsch nicht löschen",
+            (await dora.PostAsync($"/api/wishes/{wishId}/delete", null)).StatusCode == HttpStatusCode.Forbidden);
+        Check("Rechte: Kunde kann nicht als erfüllt markieren",
+            (await dora.PostAsJsonAsync($"/api/admin/wishes/{wishId}/done", new { value = true })).StatusCode == HttpStatusCode.Forbidden);
+        Check("Admin markiert Wunsch als erfüllt",
+            (await admin.PostAsJsonAsync($"/api/admin/wishes/{wishId}/done", new { value = true })).IsSuccessStatusCode);
 
         var priv = await guest.GetFromJsonAsync<JsonElement>("/api/privacy");
         Check("Datenschutz ohne Login lesbar (Vorlage)",

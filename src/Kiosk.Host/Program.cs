@@ -92,7 +92,7 @@ if (newCustomer is not null)
 
 await using var host = new KioskWebHost(articles, orders, users, stock, new AuditService(factory),
     new AvatarStore(Path.Combine(Path.GetDirectoryName(dbPath)!, "avatars")), new DebtService(factory),
-    new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock), new RatingService(factory));
+    new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock), new RatingService(factory), new WishService(factory));
 var started = await host.StartAsync(settings);
 if (!started.Ok)
 {

@@ -249,3 +249,26 @@ public class Rating
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
+
+/// <summary>Produktwunsch eines Kunden; andere können ihn liken.</summary>
+public class Wish
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public User? User { get; set; }
+    public string Name { get; set; } = "";
+    public string? Note { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    /// <summary>Vom Admin als umgesetzt markiert (Artikel ist im Sortiment).</summary>
+    public bool IsDone { get; set; }
+    public DateTime? DoneAt { get; set; }
+    public string? DoneBy { get; set; }
+    public List<WishLike> Likes { get; set; } = new();
+}
+
+public class WishLike
+{
+    public int WishId { get; set; }
+    public int UserId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}

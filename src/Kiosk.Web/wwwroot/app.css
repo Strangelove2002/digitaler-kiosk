@@ -353,3 +353,20 @@ details.panel[open] > summary { margin-bottom: .6rem; }
 .packcalc.minus { color: var(--sale); }
 tr.next td { background: color-mix(in srgb, var(--ok) 8%, transparent); }
 tr.next .tag { margin-left: .4rem; }
+
+/* ---------- Wünsche ---------- */
+.wishlist { display: grid; gap: .7rem; }
+.wish { display: grid; grid-template-columns: 32px 1fr auto; gap: .7rem; align-items: start; }
+.wish.done { opacity: .75; }
+.wishbody { min-width: 0; }
+.wishhead { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.wishname { overflow-wrap: anywhere; font-size: 1.05rem; }
+.wish .actions { margin-top: .4rem; }
+.likebtn { font: inherit; font-weight: 600; display: inline-flex; gap: .2rem; align-items: center; min-height: 40px; min-width: 56px;
+           justify-content: center; padding: .2rem .7rem; border-radius: 999px; border: 1px solid var(--line);
+           background: var(--card); color: var(--text); cursor: pointer; }
+.likebtn.on { color: #e03131; border-color: #e03131; }
+:root[data-theme="dark"] .likebtn.on { color: #ff6b6b; border-color: #ff6b6b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .likebtn.on { color: #ff6b6b; border-color: #ff6b6b; } }
+.likebtn:disabled { cursor: default; opacity: .7; }
+.likebtn:not(:disabled):hover { border-color: var(--primary); }

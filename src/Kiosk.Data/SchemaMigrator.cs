@@ -159,6 +159,28 @@ public static class SchemaMigrator
         {
             await AddColumnAsync(c, tx, "StockMovements", "UnitPrice", "INTEGER NULL");
         }),
+        (7, "Wunschliste mit Likes", async (c, tx) =>
+        {
+            await ExecAsync(c, tx, """
+                CREATE TABLE IF NOT EXISTS "Wishes" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_Wishes" PRIMARY KEY AUTOINCREMENT,
+                    "UserId" INTEGER NOT NULL REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                    "Name" TEXT NOT NULL,
+                    "Note" TEXT NULL,
+                    "CreatedAt" TEXT NOT NULL,
+                    "IsDone" INTEGER NOT NULL DEFAULT 0,
+                    "DoneAt" TEXT NULL,
+                    "DoneBy" TEXT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_Wishes_IsDone_CreatedAt" ON "Wishes" ("IsDone", "CreatedAt");
+                CREATE INDEX IF NOT EXISTS "IX_Wishes_UserId" ON "Wishes" ("UserId");
+                CREATE TABLE IF NOT EXISTS "WishLikes" (
+                    "WishId" INTEGER NOT NULL REFERENCES "Wishes" ("Id") ON DELETE CASCADE,
+                    "UserId" INTEGER NOT NULL REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                    "CreatedAt" TEXT NOT NULL,
+                    CONSTRAINT "PK_WishLikes" PRIMARY KEY ("WishId", "UserId"));
+                CREATE INDEX IF NOT EXISTS "IX_WishLikes_UserId" ON "WishLikes" ("UserId");
+                """);
+        }),
     };
 
     public static int LatestVersion => Steps[^1].Version;

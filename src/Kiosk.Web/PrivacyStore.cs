@@ -65,6 +65,7 @@ Der Digitale Kiosk ist ein privates, nicht gewerbliches Angebot für Kolleginnen
 - Bestellungen: gekaufte Artikel, Mengen, Preise und Zeitpunkte.
 - Offene Zahlungen: offene Beträge, Zahlungen, Gutschriften und Korrekturen.
 - Bewertungen: Sterne, Kommentar und Zeitpunkt.
+- Wünsche: gewünschte Produkte, Notiz, Zeitpunkt und wer welchen Wunsch geliked hat.
 - Lieferanten: gemeldete Artikel, Lieferungen, Preise und Abrechnungen.
 - Einstellungen wie die gewählte Darstellung (hell/dunkel).
 - Ein Protokoll wichtiger Vorgänge (z. B. Buchungen, Preisänderungen), damit Bestand und Kasse nachvollziehbar bleiben.
@@ -74,12 +75,12 @@ Der Digitale Kiosk ist ein privates, nicht gewerbliches Angebot für Kolleginnen
 
 - Betrieb des Kiosks, Abwicklung deiner Bestellungen und offenen Zahlungen sowie Abrechnung mit Lieferanten: Art. 6 Abs. 1 lit. b DSGVO (Nutzungsverhältnis).
 - Protokoll, Sicherungskopien und Schutz vor Missbrauch: Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse an einem sicheren, nachvollziehbaren Betrieb).
-- Profilbild und Bewertungen sind freiwillig: Art. 6 Abs. 1 lit. a DSGVO (Einwilligung). Du kannst beides jederzeit selbst löschen.
+- Profilbild, Bewertungen und Wünsche sind freiwillig: Art. 6 Abs. 1 lit. a DSGVO (Einwilligung). Du kannst sie jederzeit selbst löschen.
 
 ## 4. Wer deine Daten sieht
 
 - Admins des Kiosks sehen Konten, Bestellungen und offene Zahlungen, soweit das für den Betrieb nötig ist.
-- Bewertungen sind für alle angemeldeten Nutzer sichtbar – zusammen mit deinem Anzeigenamen und, falls vorhanden, deinem Profilbild.
+- Bewertungen und Wünsche sind für alle angemeldeten Nutzer sichtbar – zusammen mit deinem Anzeigenamen und, falls vorhanden, deinem Profilbild. Wie viele Likes ein Wunsch hat, sehen alle; wer geliked hat, wird nicht angezeigt.
 - Eine Weitergabe zu Werbezwecken findet nicht statt. Es gibt kein Tracking und keine Analyse-Werkzeuge.
 
 ## 5. Hosting und Cloudflare
@@ -94,7 +95,7 @@ Es wird nur ein technisch notwendiges Anmelde-Cookie gesetzt, damit du angemelde
 
 - Kontodaten speichern wir, solange dein Konto besteht.
 - Bestellungen, Zahlungen und das Protokoll bewahren wir auf, solange sie für die Abrechnung nachvollziehbar sein müssen, längstens [Zeitraum, z. B. 3 Jahre].
-- Profilbild und Bewertungen löschst du jederzeit selbst; mit deinem Konto werden sie ebenfalls gelöscht.
+- Profilbild, Bewertungen und Wünsche löschst du jederzeit selbst; mit deinem Konto werden sie ebenfalls gelöscht.
 - Automatische Sicherungskopien werden nach [Zeitraum] überschrieben.
 
 ## 8. Deine Rechte

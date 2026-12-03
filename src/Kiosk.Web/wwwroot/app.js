@@ -171,7 +171,7 @@ async function boot() {
   const nav = (id, label) => h('button', { class: 'btn navbtn', id: 'nav-' + id, type: 'button', onclick: () => show(id) }, label);
   const isAdmin = state.me && state.me.role === 'Admin';
   const views = (isAdmin ? ADMIN_VIEWS
-    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['settings', 'Einstellungen']]).slice();
+    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']]).slice();
   // Lieferanten (Kunde oder Admin) bekommen zusätzlich ihren eigenen Bereich – direkt vor „Einstellungen“.
   if (state.me && state.me.isSupplier) views.splice(views.length - 1, 0, ['supplier', 'Lieferant']);
   if (state.view === 'profile') state.view = 'settings';
@@ -258,6 +258,7 @@ async function show(view) {
   else if (view === 'debts') await viewDebts();
   else if (view === 'supplier') await viewSupplier();
   else if (view === 'privacy') await viewPrivacy();
+  else if (view === 'wishes') await viewWishes();
   else viewSettings();
   window.scrollTo(0, 0);
 }
@@ -327,7 +328,7 @@ function renderGrid() {
   if (!state.items.length) {
     grid.replaceChildren(h('p', { class: 'muted' }, f.fav
       ? 'Noch keine Favoriten. Tippe bei einem Artikel auf das ♡.'
-      : f.best ? 'Noch keine Bestseller in den letzten 30 Tagen.' : 'Keine Artikel gefunden.'));
+      : f.best ? 'Diesen Monat wurde noch nichts verkauft.' : 'Keine Artikel gefunden.'));
     return;
   }
   // Hervorgehobene Bereiche erst ab etwas mehr Auswahl, sonst doppeln sich die Karten nur
@@ -336,12 +337,12 @@ function renderGrid() {
 
   // Startseite: Angebote und Bestseller hervorheben, darunter alle Artikel
   const offers = state.items.filter((a) => a.onSale && a.stock > 0);
-  const popular = state.best.map((id) => state.known.get(id)).filter((a) => a && a.stock > 0 && !a.onSale).slice(0, 4);
+  const popular = state.best.map((id) => state.known.get(id)).filter((a) => a && a.stock > 0 && !a.onSale).slice(0, 5);
   const section = (title, items) => items.length > 0 && h('section', { class: 'shopsection' },
     title && h('h2', { class: 'sectiontitle' }, title), h('div', { class: 'grid' }, items.map(card)));
   grid.replaceChildren(...[
     section('🔥 Aktuelle Angebote', offers),
-    section('🏆 Beliebt bei anderen', popular),
+    section('🏆 Beliebt diesen Monat', popular),
     section(offers.length || popular.length ? 'Alle Artikel' : '', state.items)
   ].filter(Boolean));
 }

@@ -155,11 +155,12 @@ public class ReportService
             withoutCost.Sum(x => x.Quantity), revenueWithoutCost, rows, calc, bucketList, notes, manualQty);
     }
 
-    /// <summary>Meistverkaufte Artikel (Stückzahl) der letzten Tage, für „Beliebt“ im Shop.</summary>
-    public async Task<List<int>> GetBestsellerIdsAsync(int days = 30, int count = 6)
+    /// <summary>Meistverkaufte Artikel (Stückzahl) im laufenden Monat (Ortszeit), höchstens 5 – für „Beliebt“ im Shop.</summary>
+    public async Task<List<int>> GetBestsellerIdsAsync(int count = 5, DateTime? utcNow = null)
     {
         await using var db = _factory.CreateDbContext();
-        var since = DateTime.UtcNow.AddDays(-days);
+        var local = KioskTime.ToLocal(utcNow ?? DateTime.UtcNow);
+        var since = KioskTime.ToUtc(new DateTime(local.Year, local.Month, 1));
         var rows = await (from i in db.OrderItems
                           join o in db.Orders on i.OrderId equals o.Id
                           join a in db.Articles on i.ArticleId equals a.Id

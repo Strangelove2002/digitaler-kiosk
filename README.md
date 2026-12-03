@@ -276,3 +276,15 @@ als Linux-Paket erstellt (Reiter „Actions“, Workflow „Test“).
 - Aufbewahrt werden die letzten 14 Tage; ältere tägliche Sicherungen werden gelöscht. Die Sicherungen vor Updates bleiben erhalten.
 - Wiederherstellen: Dienst stoppen (`systemctl stop kiosk`), gewünschte Sicherung nach `/var/lib/kiosk/kiosk.db` kopieren, Dienst starten.
 - Tipp: Den Ordner `backups` zusätzlich ab und zu außerhalb des Containers sichern (z. B. Proxmox-Backup des Containers).
+
+**Manuelle Verkäufe in der Auswertung**
+- Wird im Lager etwas als „Verkauf“ ausgebucht, zählt es in der Auswertung mit (Umsatz zum gerade gültigen Preis, Einkaufspreis aus der ältesten Charge).
+
+**Beliebt**
+- „🏆 Beliebt“ zeigt höchstens 5 Artikel: die meistverkauften des laufenden Monats.
+
+**Wünsche**
+- Menüpunkt „Wünsche“: Jeder kann sich Produkte wünschen (höchstens 5 offene Wünsche je Person). Der Wunsch erscheint mit Name und Profilbild.
+- Andere können Wünsche mit ♡ liken; die meistgelikten stehen oben. Den eigenen Wunsch kann man nicht liken.
+- Doppelte Wünsche werden erkannt („gib ihm einfach ein Like“).
+- Admins markieren Wünsche als „✓ Erfüllt“ oder löschen unpassende (wird protokolliert). Eigene Wünsche kann jeder selbst löschen.

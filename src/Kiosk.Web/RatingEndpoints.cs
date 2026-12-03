@@ -20,6 +20,8 @@ internal static class RatingEndpoints
 
     private static string? AvatarVersion(User? u) => u?.AvatarFile is { Length: >= 8 } f ? f[..8] : null;
 
+    internal static string? AvatarOf(User? u) => AvatarVersion(u);
+
     internal static RaterDto Rater(Rating r) =>
         new(r.UserId, r.User?.DisplayName ?? r.User?.Username ?? "?", AvatarVersion(r.User), r.Stars);
 
@@ -72,11 +74,13 @@ internal static class RatingEndpoints
             return Results.Ok(new { ratable = bought.Order().ToList(), own = own.ToDictionary(k => k.Key.ToString(), v => v.Value.Stars) });
         });
 
-        // Profilbild eines anderen Nutzers – nur wenn er bewertet hat (sonst bleibt es privat) oder man Admin ist
-        g.MapGet("/users/{id:int}/avatar", async (int id, UserService users, RatingService ratings, AvatarStore store, HttpContext ctx) =>
+        // Profilbild eines anderen Nutzers – nur wenn er bewertet oder sich etwas gewünscht hat (sonst privat) oder man Admin ist
+        g.MapGet("/users/{id:int}/avatar", async (int id, UserService users, RatingService ratings, WishService wishes,
+            AvatarStore store, HttpContext ctx) =>
         {
             var isAdmin = ctx.User.IsInRole(nameof(UserRole.Admin));
-            if (id != UserId(ctx) && !isAdmin && !await ratings.HasRatedAsync(id)) return Results.NotFound();
+            if (id != UserId(ctx) && !isAdmin && !await ratings.HasRatedAsync(id) && !await wishes.HasWishAsync(id))
+                return Results.NotFound();
             var u = await users.GetAsync(id);
             var path = store.PathFor(u?.AvatarFile);
             if (path is null || !File.Exists(path)) return Results.NotFound();
