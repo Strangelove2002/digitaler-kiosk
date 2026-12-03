@@ -123,7 +123,8 @@ function renderLogin(msg) {
   },
     h('h1', {}, '🍬 Digitaler Kiosk'), h('p', { class: 'muted' }, 'Bitte melde dich an.'),
     h('label', {}, 'Benutzername', user), h('label', {}, 'Passwort', pass), err,
-    h('button', { class: 'btn primary', type: 'submit' }, 'Anmelden'));
+    h('button', { class: 'btn primary', type: 'submit' }, 'Anmelden'),
+    h('button', { class: 'linkbtn', type: 'button', onclick: () => renderPrivacyPublic() }, 'Datenschutzerklärung'));
   root.replaceChildren(h('div', { class: 'center' }, form));
   user.focus();
 }
@@ -170,7 +171,7 @@ async function boot() {
   const nav = (id, label) => h('button', { class: 'btn navbtn', id: 'nav-' + id, type: 'button', onclick: () => show(id) }, label);
   const isAdmin = state.me && state.me.role === 'Admin';
   const views = (isAdmin ? ADMIN_VIEWS
-    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['settings', 'Einstellungen']]).slice();
+    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']]).slice();
   // Lieferanten (Kunde oder Admin) bekommen zusätzlich ihren eigenen Bereich – direkt vor „Einstellungen“.
   if (state.me && state.me.isSupplier) views.splice(views.length - 1, 0, ['supplier', 'Lieferant']);
   if (state.view === 'profile') state.view = 'settings';
@@ -199,8 +200,11 @@ async function boot() {
         h('div', { class: 'sidelabel' }, 'Darstellung'),
         themeSwitch(false),
         h('button', { class: 'btn ghost', type: 'button', onclick: logout }, 'Abmelden'),
-        h('button', { class: 'versionbtn', id: 'version', type: 'button', title: 'Programmversion', onclick: versionClick },
-          'Version ' + (state.version || '…'))),
+        h('div', { class: 'footlinks' },
+          h('button', { class: 'versionbtn', id: 'version', type: 'button', title: 'Programmversion', onclick: versionClick },
+            'Version ' + (state.version || '…')),
+          h('button', { class: 'versionbtn', type: 'button', onclick: () => { document.body.classList.remove('menu-open'); show('privacy'); } },
+            'Datenschutz'))),
       h('div', { class: 'content' },
         h('header', { class: 'mobilebar' },
           h('button', { class: 'btn ghost', type: 'button', 'aria-label': 'Menü öffnen', onclick: () => document.body.classList.add('menu-open') }, '☰'),
@@ -253,6 +257,8 @@ async function show(view) {
   else if (view === 'orders') await viewOrders();
   else if (view === 'debts') await viewDebts();
   else if (view === 'supplier') await viewSupplier();
+  else if (view === 'privacy') await viewPrivacy();
+  else if (view === 'wishes') await viewWishes();
   else viewSettings();
   window.scrollTo(0, 0);
 }
@@ -322,7 +328,7 @@ function renderGrid() {
   if (!state.items.length) {
     grid.replaceChildren(h('p', { class: 'muted' }, f.fav
       ? 'Noch keine Favoriten. Tippe bei einem Artikel auf das ♡.'
-      : f.best ? 'Noch keine Bestseller in den letzten 30 Tagen.' : 'Keine Artikel gefunden.'));
+      : f.best ? 'Diesen Monat wurde noch nichts verkauft.' : 'Keine Artikel gefunden.'));
     return;
   }
   // Hervorgehobene Bereiche erst ab etwas mehr Auswahl, sonst doppeln sich die Karten nur
@@ -331,12 +337,12 @@ function renderGrid() {
 
   // Startseite: Angebote und Bestseller hervorheben, darunter alle Artikel
   const offers = state.items.filter((a) => a.onSale && a.stock > 0);
-  const popular = state.best.map((id) => state.known.get(id)).filter((a) => a && a.stock > 0 && !a.onSale).slice(0, 4);
+  const popular = state.best.map((id) => state.known.get(id)).filter((a) => a && a.stock > 0 && !a.onSale).slice(0, 5);
   const section = (title, items) => items.length > 0 && h('section', { class: 'shopsection' },
     title && h('h2', { class: 'sectiontitle' }, title), h('div', { class: 'grid' }, items.map(card)));
   grid.replaceChildren(...[
     section('🔥 Aktuelle Angebote', offers),
-    section('🏆 Beliebt bei anderen', popular),
+    section('🏆 Beliebt diesen Monat', popular),
     section(offers.length || popular.length ? 'Alle Artikel' : '', state.items)
   ].filter(Boolean));
 }
@@ -369,6 +375,7 @@ function card(a) {
     a.onSale && h('span', { class: 'badge' }, `−${pct} %`),
     h('div', { class: 'cat' }, a.categoryName, state.best.includes(a.id) && h('span', { class: 'besttag' }, '🏆 Beliebt')),
     h('h3', {}, a.name),
+    ratingRow(a),
     h('div', { class: 'price' },
       a.onSale
         ? [h('span', { class: 'now' }, eur.format(a.salePrice)), h('s', { class: 'old' }, eur.format(a.price))]
@@ -470,7 +477,10 @@ function renderThanks(o) {
 // ---------- Bestellungen & Profil ----------
 async function viewOrders() {
   let orders;
-  try { orders = await api('/orders'); } catch (e) { return report(e); }
+  try {
+    const [o, mine] = await Promise.all([api('/orders'), api('/ratings/mine').catch(() => ({ ratable: [], own: {} }))]);
+    orders = o; state.myRatings = mine.own || {};
+  } catch (e) { return report(e); }
   $('main').replaceChildren(h('section', { class: 'stack' },
     h('h2', {}, 'Meine Bestellungen'),
     orders.length ? orders.map(orderCard) : h('p', { class: 'muted' }, 'Noch keine Bestellungen.')));
@@ -483,8 +493,18 @@ function orderCard(o) {
       h('span', { class: 'ohtags' }, payTag(o),
         h('span', { class: 'status st' + (STATUS[o.status] || [o.status, 0])[1] }, (STATUS[o.status] || [o.status])[0]))),
     h('div', { class: 'muted small' }, dt.format(new Date(o.createdAt))),
-    h('ul', { class: 'items' }, o.items.map((i) =>
-      h('li', {}, h('span', {}, `${i.quantity} × ${i.name}`), h('span', {}, eur.format(i.lineTotal))))),
+    h('ul', { class: 'items' }, o.items.map((i) => {
+      const mine = (state.myRatings || {})[i.articleId];
+      return h('li', {}, h('span', {}, `${i.quantity} × ${i.name}`),
+        h('span', { class: 'itemright' },
+          o.status !== 'Storniert' && h('button', {
+            class: 'ratebtn' + (mine ? ' rated' : ''), type: 'button',
+            title: mine ? `Deine Bewertung: ${mine} Sterne – ändern` : `${i.name} bewerten`,
+            'aria-label': mine ? `${i.name}: deine Bewertung ${mine} Sterne, ändern` : `${i.name} bewerten`,
+            onclick: () => openRatings(i.articleId, i.name)
+          }, mine ? '★'.repeat(mine) : '☆ Bewerten'),
+          eur.format(i.lineTotal)));
+    })),
     h('div', { class: 'sum' }, h('span', {}, 'Gesamt'), h('span', {}, eur.format(o.total))),
     o.discountTotal > 0 && h('div', { class: 'saved' }, `Gespart: ${eur.format(o.discountTotal)}`),
     o.items.length > 0 && h('div', { class: 'actions' },
@@ -612,7 +632,7 @@ function viewSettings() {
         avatarEl(m, 'lg'),
         h('div', {},
           h('strong', {}, m.displayName || m.username), h('br'),
-          h('span', { class: 'muted small' }, `Benutzername: ${m.username} · ${m.role === 'Admin' ? 'Administrator' : 'Kunde'}`),
+          h('span', { class: 'muted small' }, `Benutzername: ${m.username} · ${roleLabel(m)}`),
           h('div', { class: 'actions' },
             h('button', { class: 'btn primary', type: 'button', onclick: () => file.click() },
               m.hasAvatar ? 'Bild ersetzen' : 'Bild hochladen'),
@@ -625,7 +645,9 @@ function viewSettings() {
       h('p', { class: 'hint' }, '„System“ folgt der Einstellung deines Geräts. Die Auswahl wird in deinem Konto gespeichert und gilt auf allen Geräten.')),
     h('section', { class: 'panel' },
       h('h3', {}, 'Passwort ändern'),
-      passwordForm(false))));
+      passwordForm(false)),
+    h('div', { id: 'privacyslot' })));
+  if (m.isOwner) privacyEditor().then((box) => { const slot = $('privacyslot'); if (slot) slot.replaceWith(box); });
 }
 
 async function uploadAvatar(e, err) {

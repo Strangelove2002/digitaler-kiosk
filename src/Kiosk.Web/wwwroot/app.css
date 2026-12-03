@@ -304,3 +304,69 @@ details.panel[open] > summary { margin-bottom: .6rem; }
 .pong canvas { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line);
                touch-action: none; cursor: none; }
 .pongstatus { margin: .5rem 0 0; text-align: center; }
+
+/* ---------- Paket 5: Chargen, Bewertungen, Datenschutz ---------- */
+:root { --star: #e67700; }
+:root[data-theme="dark"] { --star: #fcc419; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --star: #fcc419; } }
+.avatar.xs { width: 20px; height: 20px; font-size: .55rem; }
+.stars { color: var(--star); letter-spacing: 1px; margin: 0 .3rem; white-space: nowrap; }
+.stars.big { font-size: 1.3rem; margin-left: 0; }
+.ratingrow { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; background: none; border: 0; padding: .1rem 0;
+             font: inherit; color: inherit; cursor: pointer; text-align: left; min-height: 28px; }
+.ratingrow .stars { margin: 0; }
+.ratingrow:hover .small, .ratingrow:focus-visible .small { text-decoration: underline; }
+.lastrater { display: inline-flex; align-items: center; gap: .25rem; min-width: 0; }
+.lastrater .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 9em; }
+
+.modal { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 1rem; background: rgba(0, 0, 0, .55); }
+.modalbox { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius);
+            padding: 1rem 1.2rem 1.2rem; width: min(560px, 100%); max-height: calc(100vh - 2rem); overflow: auto; }
+.modalbox h2 { font-size: 1.15rem; margin: 0; }
+.ratingavg { display: flex; align-items: center; margin: .3rem 0 .8rem; }
+.ratinglist { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: .8rem; }
+.ratinglist li { display: grid; grid-template-columns: 32px 1fr; gap: .6rem; align-items: start;
+                 border-top: 1px solid var(--line); padding-top: .8rem; }
+.ratinglist li > div { min-width: 0; }
+.rcomment { margin: .25rem 0; overflow-wrap: anywhere; }
+.ratingform { display: grid; gap: .5rem; padding: .8rem; border: 1px solid var(--line); border-radius: 10px; }
+.ratingform textarea, .privacyedit { width: 100%; font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; resize: vertical; box-sizing: border-box; }
+.privacyedit { font-family: ui-monospace, Consolas, monospace; font-size: .85rem; }
+.starpick { display: flex; gap: .15rem; }
+.starbtn { font-size: 1.9rem; line-height: 1; background: none; border: 0; cursor: pointer; color: var(--muted); opacity: .45;
+           padding: .1rem .15rem; min-width: 44px; min-height: 44px; }
+.starbtn.on { color: var(--star); opacity: 1; }
+.starbtn:focus-visible { outline: 2px solid var(--primary); border-radius: 6px; }
+.itemright { display: inline-flex; align-items: center; gap: .6rem; }
+.ratebtn { font: inherit; font-size: .8rem; background: none; border: 1px solid var(--line); border-radius: 999px;
+           padding: .05rem .55rem; cursor: pointer; color: var(--muted); white-space: nowrap; }
+.ratebtn.rated { color: var(--star); border-color: transparent; letter-spacing: 1px; }
+.ratebtn:hover { border-color: var(--primary); color: var(--text); }
+.linkbtn { background: none; border: 0; color: var(--muted); font: inherit; font-size: .85rem; cursor: pointer;
+           text-decoration: underline; margin-top: .4rem; }
+.footlinks { display: flex; gap: 1rem; flex-wrap: wrap; }
+.narrowtext { max-width: 760px; }
+.privacy h2 { margin-top: 0; } .privacy h3 { margin: 1.3rem 0 .4rem; } .privacy p, .privacy li { line-height: 1.55; }
+.privacy a { color: var(--primary); overflow-wrap: anywhere; }
+.packcalc { grid-column: 1 / -1; margin: 0; font-weight: 600; }
+.packcalc.minus { color: var(--sale); }
+tr.next td { background: color-mix(in srgb, var(--ok) 8%, transparent); }
+tr.next .tag { margin-left: .4rem; }
+
+/* ---------- Wünsche ---------- */
+.wishlist { display: grid; gap: .7rem; }
+.wish { display: grid; grid-template-columns: 32px 1fr auto; gap: .7rem; align-items: start; }
+.wish.done { opacity: .75; }
+.wishbody { min-width: 0; }
+.wishhead { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.wishname { overflow-wrap: anywhere; font-size: 1.05rem; }
+.wish .actions { margin-top: .4rem; }
+.likebtn { font: inherit; font-weight: 600; display: inline-flex; gap: .2rem; align-items: center; min-height: 40px; min-width: 56px;
+           justify-content: center; padding: .2rem .7rem; border-radius: 999px; border: 1px solid var(--line);
+           background: var(--card); color: var(--text); cursor: pointer; }
+.likebtn.on { color: #e03131; border-color: #e03131; }
+:root[data-theme="dark"] .likebtn.on { color: #ff6b6b; border-color: #ff6b6b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .likebtn.on { color: #ff6b6b; border-color: #ff6b6b; } }
+.likebtn:disabled { cursor: default; opacity: .7; }
+.likebtn:not(:disabled):hover { border-color: var(--primary); }

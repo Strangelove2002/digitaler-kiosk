@@ -91,8 +91,10 @@ public class SupplierService
                 var art = await OwnArticleAsync(db, supplierId, input.ArticleId);
                 if (art is null) return Result<SupplierRequest>.Fail("Diesen Artikel lieferst du nicht.");
                 if (qty is null or <= 0) return Result<SupplierRequest>.Fail("Bitte die gelieferte Menge angeben.");
+                if (cost is <= 0 or > MaxAmount) return Result<SupplierRequest>.Fail("Bitte einen gültigen Preis je Stück angeben.");
                 req.ArticleId = art.Id; req.Quantity = qty;
-                summary = $"Lieferung „{art.Name}“: {qty} Stück";
+                req.PurchasePrice = cost;   // optional: Preis je Stück speziell für diese Lieferung (Charge)
+                summary = $"Lieferung „{art.Name}“: {qty} Stück" + (cost is null ? "" : $" à {cost:0.00}");
                 break;
             }
         }
@@ -276,8 +278,9 @@ public class SupplierService
                         await db.SaveChangesAsync();
                     }
                 }
+                // Preis dieser Charge: vom Admin gesetzt, sonst vom Lieferanten gemeldet, sonst hinterlegter EK
                 var booked = await _stock.BookAsync(articleId, MovementType.Wareneingang, r.Quantity ?? 0,
-                    $"Lieferung von {supplierName} (Meldung #{r.Id})", by);
+                    $"Lieferung von {supplierName} (Meldung #{r.Id})", by, unitCost: cost);
                 if (!booked.Ok) return Result.Fail(booked.Error!);
                 deliveredQty = r.Quantity ?? 0;
                 break;

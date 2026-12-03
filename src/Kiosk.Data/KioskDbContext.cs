@@ -21,6 +21,10 @@ public class KioskDbContext : DbContext
     public DbSet<Favorite> Favorites => Set<Favorite>();
     public DbSet<SupplierRequest> SupplierRequests => Set<SupplierRequest>();
     public DbSet<SupplierPayable> SupplierPayables => Set<SupplierPayable>();
+    public DbSet<StockBatch> StockBatches => Set<StockBatch>();
+    public DbSet<Rating> Ratings => Set<Rating>();
+    public DbSet<Wish> Wishes => Set<Wish>();
+    public DbSet<WishLike> WishLikes => Set<WishLike>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -64,6 +68,7 @@ public class KioskDbContext : DbContext
         {
             e.HasIndex(x => x.CreatedAt);
             e.Property(x => x.UnitCost).HasConversion(centsNullable);
+            e.Property(x => x.UnitPrice).HasConversion(centsNullable);
             e.HasOne(x => x.Article).WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -112,6 +117,38 @@ public class KioskDbContext : DbContext
             e.Property(x => x.Description).HasMaxLength(200);
             e.HasIndex(x => new { x.SupplierId, x.IsPaid });
             e.HasOne<User>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<StockBatch>(e =>
+        {
+            e.Property(x => x.UnitCost).HasConversion(centsNullable);
+            e.Property(x => x.Note).HasMaxLength(200);
+            e.HasIndex(x => new { x.ArticleId, x.Remaining });
+            e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<Wish>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(80);
+            e.Property(x => x.Note).HasMaxLength(300);
+            e.Property(x => x.DoneBy).HasMaxLength(100);
+            e.HasIndex(x => new { x.IsDone, x.CreatedAt });
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Likes).WithOne().HasForeignKey(x => x.WishId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<WishLike>(e =>
+        {
+            e.HasKey(x => new { x.WishId, x.UserId });
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<Rating>(e =>
+        {
+            e.Property(x => x.Comment).HasMaxLength(300);
+            e.HasIndex(x => new { x.ArticleId, x.UserId }).IsUnique();
+            e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<Favorite>(e =>

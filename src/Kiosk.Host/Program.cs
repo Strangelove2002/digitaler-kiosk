@@ -92,7 +92,7 @@ if (newCustomer is not null)
 
 await using var host = new KioskWebHost(articles, orders, users, stock, new AuditService(factory),
     new AvatarStore(Path.Combine(Path.GetDirectoryName(dbPath)!, "avatars")), new DebtService(factory),
-    new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock));
+    new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock), new RatingService(factory), new WishService(factory));
 var started = await host.StartAsync(settings);
 if (!started.Ok)
 {
@@ -109,11 +109,18 @@ else
     Console.WriteLine("  Für andere Geräte im Netzwerk: einmal mit  --lan  starten.");
 Console.WriteLine("\nBeenden mit Strg+C.");
 
+// Tägliche Sicherung der Datenbank (backups/taeglich-JJJJMMTT.db, 14 Tage aufbewahrt)
+using var backupStop = new CancellationTokenSource();
+var backupLoop = DailyBackup.LoopAsync(dbPath, () => Kiosk.Core.KioskTime.ToLocal(DateTime.UtcNow).Date,
+    msg => Console.WriteLine(msg), backupStop.Token);
+
 var done = new TaskCompletionSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; done.TrySetResult(); };
 // Linux-Dienst (systemctl stop) bzw. Herunterfahren: sauber beenden statt hart abbrechen
 using var onSigTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { ctx.Cancel = true; done.TrySetResult(); });
 await done.Task;
+backupStop.Cancel();
+await backupLoop;
 await host.StopAsync();
 Console.WriteLine("Server beendet.");
 return 0;

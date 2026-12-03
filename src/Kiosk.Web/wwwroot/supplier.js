@@ -25,6 +25,7 @@ async function viewSupplier() {
       let form;
       if (kind === 'delivery') {
         const qty = h('input', { type: 'number', min: '1', step: '1', value: '10', 'aria-label': 'Stückzahl' });
+        const dcost = h('input', { type: 'text', inputmode: 'decimal', value: moneyInput(a.purchasePrice), 'aria-label': 'Preis je Stück' });
         const note = h('input', { type: 'text', maxlength: '200', placeholder: 'optional' });
         const btn = h('button', { class: 'btn primary', type: 'submit' }, 'Lieferung melden');
         form = h('form', {
@@ -32,9 +33,13 @@ async function viewSupplier() {
             e.preventDefault();
             const q = parseWhole(qty.value);
             if (!(q > 0)) { err.textContent = 'Bitte eine Stückzahl größer 0 eingeben.'; return; }
-            send({ type: SUP_TYPE.Delivery, articleId: a.id, quantity: q, note: note.value }, err, btn);
+            const c = dcost.value.trim() ? parseMoney(dcost.value) : null;
+            if (c !== null && !(c > 0)) { err.textContent = 'Bitte einen gültigen Preis je Stück eingeben.'; return; }
+            send({ type: SUP_TYPE.Delivery, articleId: a.id, quantity: q, purchasePrice: c, note: note.value }, err, btn);
           }
-        }, field('Gelieferte Stückzahl', qty), field('Notiz', note), err, h('div', { class: 'actions' }, btn));
+        }, field('Gelieferte Stückzahl', qty),
+          field('Dein Preis je Stück für diese Lieferung (€)', dcost, 'Kann sich von Lieferung zu Lieferung unterscheiden.'),
+          field('Notiz', note), err, h('div', { class: 'actions' }, btn));
       } else {
         const cost = h('input', { type: 'text', inputmode: 'decimal', value: moneyInput(a.purchasePrice), 'aria-label': 'Neuer Preis' });
         const note = h('input', { type: 'text', maxlength: '200', placeholder: 'optional, z. B. Grund' });
@@ -132,5 +137,5 @@ function supplierRequestText(r) {
   if (r.type === 'NewArticle')
     return `${r.articleName} · ${r.quantity || 0} Stück · dein Preis ${eur.format(r.purchasePrice)} · VK-Vorschlag ${eur.format(r.suggestedPrice)}`;
   if (r.type === 'PriceChange') return `${r.articleName} · neuer Preis ${eur.format(r.purchasePrice)}`;
-  return `${r.articleName} · ${r.quantity} Stück`;
+  return `${r.articleName} · ${r.quantity} Stück${r.purchasePrice != null ? ` à ${eur.format(r.purchasePrice)}` : ''}`;
 }

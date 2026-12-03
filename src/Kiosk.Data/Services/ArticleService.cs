@@ -98,11 +98,10 @@ public class ArticleService
                 StockAfter = input.InitialStock, Note = "Anfangsbestand", Actor = actor, UnitCost = a.PurchasePrice
             });
         await db.SaveChangesAsync();
+        if (input.InitialStock > 0) Batches.Add(db, a, input.InitialStock, a.PurchasePrice, "Anfangsbestand", actor);
         if (a.PurchasePrice is not null)
-        {
             db.PurchasePriceHistory.Add(new PurchasePriceChange { ArticleId = a.Id, Price = a.PurchasePrice, Actor = actor });
-            await db.SaveChangesAsync();
-        }
+        await db.SaveChangesAsync();
         return Result<Article>.Success(a);
     }
 
