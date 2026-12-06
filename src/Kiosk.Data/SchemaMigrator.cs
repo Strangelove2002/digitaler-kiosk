@@ -181,6 +181,74 @@ public static class SchemaMigrator
                 CREATE INDEX IF NOT EXISTS "IX_WishLikes_UserId" ON "WishLikes" ("UserId");
                 """);
         }),
+        (8, "Treffpunkt: Nachrichten, Neuigkeiten, Ziele, Umfragen, Pinnwand, Pong, Geschenke", async (c, tx) =>
+        {
+            await AddColumnAsync(c, tx, "Users", "BirthMonth", "INTEGER NULL");
+            await AddColumnAsync(c, tx, "Users", "BirthDay", "INTEGER NULL");
+            await AddColumnAsync(c, tx, "Users", "PublicProfile", "INTEGER NOT NULL DEFAULT 0");
+            await AddColumnAsync(c, tx, "Users", "FavoriteArticleId", "INTEGER NULL REFERENCES \"Articles\" (\"Id\") ON DELETE SET NULL");
+            await AddColumnAsync(c, tx, "Orders", "GiftToUserId", "INTEGER NULL REFERENCES \"Users\" (\"Id\") ON DELETE SET NULL");
+            await AddColumnAsync(c, tx, "Orders", "GiftMessage", "TEXT NULL");
+            await ExecAsync(c, tx, """
+                CREATE INDEX IF NOT EXISTS "IX_Users_FavoriteArticleId" ON "Users" ("FavoriteArticleId");
+                CREATE INDEX IF NOT EXISTS "IX_Orders_GiftToUserId" ON "Orders" ("GiftToUserId");
+                CREATE TABLE IF NOT EXISTS "Notifications" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_Notifications" PRIMARY KEY AUTOINCREMENT,
+                    "UserId" INTEGER NOT NULL REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                    "Kind" TEXT NOT NULL, "Text" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL, "ReadAt" TEXT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_Notifications_UserId_ReadAt" ON "Notifications" ("UserId", "ReadAt");
+                CREATE TABLE IF NOT EXISTS "Activities" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_Activities" PRIMARY KEY AUTOINCREMENT,
+                    "Kind" TEXT NOT NULL, "Text" TEXT NOT NULL,
+                    "UserId" INTEGER NULL REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                    "ArticleId" INTEGER NULL REFERENCES "Articles" ("Id") ON DELETE SET NULL,
+                    "CreatedAt" TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_Activities_CreatedAt" ON "Activities" ("CreatedAt");
+                CREATE INDEX IF NOT EXISTS "IX_Activities_UserId" ON "Activities" ("UserId");
+                CREATE INDEX IF NOT EXISTS "IX_Activities_ArticleId" ON "Activities" ("ArticleId");
+                CREATE TABLE IF NOT EXISTS "Goals" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_Goals" PRIMARY KEY AUTOINCREMENT,
+                    "Title" TEXT NOT NULL, "Reward" TEXT NOT NULL, "Target" INTEGER NOT NULL,
+                    "CategoryId" INTEGER NULL REFERENCES "Categories" ("Id") ON DELETE SET NULL,
+                    "StartAt" TEXT NOT NULL, "EndAt" TEXT NOT NULL, "CreatedBy" TEXT NOT NULL,
+                    "CreatedAt" TEXT NOT NULL, "ReachedAt" TEXT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_Goals_CategoryId" ON "Goals" ("CategoryId");
+                CREATE TABLE IF NOT EXISTS "Polls" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_Polls" PRIMARY KEY AUTOINCREMENT,
+                    "Question" TEXT NOT NULL, "CreatedBy" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL,
+                    "IsClosed" INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS "PollOptions" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_PollOptions" PRIMARY KEY AUTOINCREMENT,
+                    "PollId" INTEGER NOT NULL REFERENCES "Polls" ("Id") ON DELETE CASCADE,
+                    "Text" TEXT NOT NULL, "Sort" INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_PollOptions_PollId" ON "PollOptions" ("PollId");
+                CREATE TABLE IF NOT EXISTS "PollVotes" (
+                    "PollId" INTEGER NOT NULL REFERENCES "Polls" ("Id") ON DELETE CASCADE,
+                    "UserId" INTEGER NOT NULL REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                    "OptionId" INTEGER NOT NULL REFERENCES "PollOptions" ("Id") ON DELETE CASCADE,
+                    "CreatedAt" TEXT NOT NULL,
+                    CONSTRAINT "PK_PollVotes" PRIMARY KEY ("PollId", "UserId"));
+                CREATE INDEX IF NOT EXISTS "IX_PollVotes_OptionId" ON "PollVotes" ("OptionId");
+                CREATE INDEX IF NOT EXISTS "IX_PollVotes_UserId" ON "PollVotes" ("UserId");
+                CREATE TABLE IF NOT EXISTS "Posts" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_Posts" PRIMARY KEY AUTOINCREMENT,
+                    "UserId" INTEGER NOT NULL REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                    "Text" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_Posts_CreatedAt" ON "Posts" ("CreatedAt");
+                CREATE INDEX IF NOT EXISTS "IX_Posts_UserId" ON "Posts" ("UserId");
+                CREATE TABLE IF NOT EXISTS "PostReactions" (
+                    "PostId" INTEGER NOT NULL REFERENCES "Posts" ("Id") ON DELETE CASCADE,
+                    "UserId" INTEGER NOT NULL REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                    "Emoji" TEXT NOT NULL,
+                    CONSTRAINT "PK_PostReactions" PRIMARY KEY ("PostId", "UserId", "Emoji"));
+                CREATE INDEX IF NOT EXISTS "IX_PostReactions_UserId" ON "PostReactions" ("UserId");
+                CREATE TABLE IF NOT EXISTS "PongResults" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_PongResults" PRIMARY KEY AUTOINCREMENT,
+                    "UserId" INTEGER NOT NULL REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                    "Points" INTEGER NOT NULL, "CpuPoints" INTEGER NOT NULL, "CreatedAt" TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS "IX_PongResults_UserId" ON "PongResults" ("UserId");
+                """);
+        }),
     };
 
     public static int LatestVersion => Steps[^1].Version;

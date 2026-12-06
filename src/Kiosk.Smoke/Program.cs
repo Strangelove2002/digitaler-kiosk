@@ -107,6 +107,10 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
         ALTER TABLE Users DROP COLUMN IsOwner; ALTER TABLE Users DROP COLUMN IsSupplier;
         DROP TABLE StockBatches; DROP TABLE Ratings; ALTER TABLE StockMovements DROP COLUMN UnitPrice;
         DROP TABLE WishLikes; DROP TABLE Wishes;
+        DROP TABLE Notifications; DROP TABLE Activities; DROP TABLE Goals; DROP TABLE PollVotes; DROP TABLE PollOptions;
+        DROP TABLE Polls; DROP TABLE PostReactions; DROP TABLE Posts; DROP TABLE PongResults;
+        ALTER TABLE Users DROP COLUMN BirthMonth; ALTER TABLE Users DROP COLUMN BirthDay; ALTER TABLE Users DROP COLUMN PublicProfile;
+        ALTER TABLE Orders DROP COLUMN GiftMessage;
         PRAGMA user_version = 0;
         """;
     await cmd.ExecuteNonQueryAsync();
@@ -147,6 +151,13 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
     Check("Migration: Verkaufspreis bei Lagerbewegungen vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 1);
     cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('Wishes','WishLikes')";
     Check("Migration: Wunschliste vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 2);
+    cmd.CommandText = """
+        SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN
+                ('Notifications','Activities','Goals','Polls','PollOptions','PollVotes','Posts','PostReactions','PongResults'))
+             + (SELECT COUNT(*) FROM pragma_table_info('Users') WHERE name IN ('BirthMonth','BirthDay','PublicProfile','FavoriteArticleId'))
+             + (SELECT COUNT(*) FROM pragma_table_info('Orders') WHERE name IN ('GiftToUserId','GiftMessage'))
+        """;
+    Check("Migration: Treffpunkt-Tabellen und -Spalten vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 15);
     cmd.CommandText = "SELECT COALESCE(SUM(Remaining), 0) FROM StockBatches";
     Check("Migration: vorhandener Bestand wird zur ersten Charge (7 Stück)", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 7);
     cmd.CommandText = "SELECT COUNT(*) FROM Users WHERE IsOwner = 1 AND Role = 1";
@@ -543,6 +554,82 @@ Check("Admin markiert als erfüllt; dann kein Like mehr",
 Check("Eigenen Wunsch löschen", (await fWishes.DeleteAsync(fifoBuyer, false, w2.Value.Id, "fifo")).Ok
     && (await fWishes.ListAsync(rater)).All(v => v.Wish.Id != w2.Value.Id));
 
+// Treffpunkt
+var comm = new CommunityService(fFactory, fOrders);
+Check("Ausgeben: nicht an sich selbst, max. 10 Stück",
+    !(await comm.GiveAsync(rater, rater, cola.Id, 1, null, false)).Ok && !(await comm.GiveAsync(fifoBuyer, rater, cola.Id, 11, null, false)).Ok);
+var gift = await comm.GiveAsync(fifoBuyer, rater, cola.Id, 2, "Danke!", true);
+Check("Fifo gibt Rita 2 Cola aus (zahlt selbst)", gift.Ok && gift.Value!.UserId == fifoBuyer && gift.Value.GiftToUserId == rater);
+Check("… Rita bekommt Nachrichten (Geschenk + Wunsch erfüllt)",
+    await comm.CountUnreadAsync(rater) == 2 && (await comm.GetNotificationsAsync(rater)).Any(n => n.Kind == "gift" && n.Text.Contains("Danke!"))
+    && (await comm.GetNotificationsAsync(rater)).Any(n => n.Kind == "wish"));
+Check("… öffentlich gewünscht: steht in den Neuigkeiten", (await comm.GetActivitiesAsync()).Any(a => a.Kind == "gift"));
+await comm.MarkAllReadAsync(rater);
+Check("Nachrichten als gelesen markieren", await comm.CountUnreadAsync(rater) == 0);
+Check("Neuigkeiten: neuer Artikel und Bewertung erscheinen",
+    (await comm.GetActivitiesAsync()).Any(a => a.Kind == "article" && a.Text.Contains("Cola"))
+    && (await comm.GetActivitiesAsync()).Any(a => a.Kind == "rating"));
+
+Check("Geburtstag: ungültige Angaben abgelehnt",
+    !(await comm.SetProfileAsync(rater, 2, 31, false, null)).Ok && !(await comm.SetProfileAsync(rater, 5, null, false, null)).Ok);
+Check("Geburtstag speichern (24.12.)", (await comm.SetProfileAsync(rater, 12, 24, false, cola.Id)).Ok);
+Check("… wird am 24.12. angezeigt, sonst nicht",
+    (await comm.BirthdaysTodayAsync(new DateTime(2026, 12, 24))).Any(b => b.UserId == rater)
+    && !(await comm.BirthdaysTodayAsync(new DateTime(2026, 12, 23))).Any(b => b.UserId == rater));
+await comm.SetProfileAsync(sven, 2, 29, false, null);
+Check("29. Februar wird in Nicht-Schaltjahren am 28. gefeiert",
+    (await comm.BirthdaysTodayAsync(new DateTime(2027, 2, 28))).Any(b => b.UserId == sven));
+
+var goal = await comm.CreateGoalAsync("3 Getränke", "Eis für alle", 3, null, DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(5), "admin");
+Check("Gemeinschaftsziel anlegen", goal.Ok && !(await comm.CreateGoalAsync("x", "y", 0, null, DateTime.UtcNow, DateTime.UtcNow, "admin")).Ok);
+var gp = (await comm.GetGoalsAsync()).Single(g => g.Goal.Id == goal.Value!.Id);
+Check("… Fortschritt zählt verkaufte Stück und erkennt „erreicht“", gp.Progress >= 3 && gp.Goal.ReachedAt is not null);
+Check("… alle bekommen eine Nachricht, einmalig",
+    (await comm.GetNotificationsAsync(sven)).Count(n => n.Kind == "goal") == 1
+    && (await comm.GetGoalsAsync()).Count >= 1 && (await comm.GetNotificationsAsync(sven)).Count(n => n.Kind == "goal") == 1);
+
+Check("Umfrage: mindestens 2 Antworten", !(await comm.CreatePollAsync("Was?", new[] { "A", "a" }, "admin")).Ok);
+var poll = await comm.CreatePollAsync("Welche Chips?", new[] { "Paprika", "Salz", "", "Sour Cream" }, "admin");
+Check("Umfrage anlegen (leere Antworten ignoriert)", poll.Ok && poll.Value!.Options.Count == 3);
+var optA = poll.Value!.Options[0].Id; var optB = poll.Value.Options[1].Id;
+await comm.VoteAsync(rater, poll.Value.Id, optA);
+await comm.VoteAsync(rater, poll.Value.Id, optB);
+await comm.VoteAsync(fifoBuyer, poll.Value.Id, optB);
+var pv = (await comm.GetPollsAsync(rater)).Single(p => p.Poll.Id == poll.Value.Id);
+Check("Abstimmen und Stimme ändern: 2 Stimmen für Salz, meine = Salz", pv.Total == 2 && pv.Votes[optB] == 2 && pv.MyOptionId == optB);
+await comm.SetPollClosedAsync(poll.Value.Id, true);
+Check("Beendete Umfrage: keine Stimme mehr", !(await comm.VoteAsync(sven, poll.Value.Id, optA)).Ok);
+
+var post = await comm.CreatePostAsync(rater, "Kuchen im Pausenraum 🍰");
+Check("Pinnwand: Beitrag schreiben, zu lang abgelehnt", post.Ok && !(await comm.CreatePostAsync(rater, new string('x', 281))).Ok);
+Check("Reaktion 👍 ja, unbekanntes Emoji nein",
+    (await comm.ReactAsync(fifoBuyer, post.Value!.Id, "👍", true)).Ok && !(await comm.ReactAsync(fifoBuyer, post.Value.Id, "💩", true)).Ok);
+var postView = (await comm.GetPostsAsync(fifoBuyer)).Single(p => p.Post.Id == post.Value.Id);
+Check("… Zählung und „meine Reaktion“", postView.Reactions["👍"] == 1 && postView.Mine.Contains("👍"));
+await comm.CreatePostAsync(rater, "zwei"); await comm.CreatePostAsync(rater, "drei");
+Check("Pinnwand: nicht mehr als 3 Beiträge pro Minute", !(await comm.CreatePostAsync(rater, "vier")).Ok);
+Check("Fremden Beitrag nur als Admin löschen",
+    !(await comm.DeletePostAsync(fifoBuyer, false, post.Value.Id, "fifo")).Ok && (await comm.DeletePostAsync(fifoBuyer, true, post.Value.Id, "admin")).Ok);
+
+Check("Pong: unmögliche Ergebnisse abgelehnt",
+    !(await comm.AddPongResultAsync(sven, 8, 0)).Ok && !(await comm.AddPongResultAsync(sven, 5, 3)).Ok && !(await comm.AddPongResultAsync(sven, 7, 7)).Ok);
+Check("Pong: 7:0 eintragen, gleich danach nochmal nicht",
+    (await comm.AddPongResultAsync(sven, 7, 0)).Ok && !(await comm.AddPongResultAsync(sven, 7, 1)).Ok);
+var lb = await comm.PongLeaderboardAsync();
+Check("Pong-Bestenliste und Neuigkeit zum 7:0",
+    lb.Any(e => e.UserId == sven && e.Wins == 1 && e.BestMargin == 7) && (await comm.GetActivitiesAsync()).Any(a => a.Kind == "pong"));
+
+var bFifo = await comm.BadgesAsync(fifoBuyer);
+var bSven = await comm.BadgesAsync(sven);
+Check("Abzeichen: Spendierfreudig, Pong-Legende", bFifo.Any(b => b.Key == "giver") && bSven.Any(b => b.Key == "pong70"));
+Check("Profil privat: andere sehen keine Abzeichen und kein Lieblingsprodukt",
+    (await comm.GetProfileAsync(rater, false))!.Badges.Count == 0 && (await comm.GetProfileAsync(rater, false))!.FavoriteArticle is null
+    && (await comm.GetProfileAsync(rater, true))!.FavoriteArticle == "Cola");
+await comm.SetProfileAsync(rater, 12, 24, true, cola.Id);
+Check("Profil öffentlich: Abzeichen sichtbar", (await comm.GetProfileAsync(rater, false))!.Badges.Count > 0);
+var nobody = (await fUsers.CreateCustomerAsync("nobody", "Niemand", "admin")).Value!.User.Id;
+Check("Profilbild nur bei öffentlicher Spur sichtbar", !await comm.IsVisibleAsync(nobody) && await comm.IsVisibleAsync(sven));
+
 // Tägliche Sicherung
 var bDir = DailyBackup.BackupFolder(fPath);
 Directory.CreateDirectory(bDir);
@@ -575,7 +662,8 @@ Console.WriteLine("\n--- Rechte und Upload (HTTP) ---");
 var webDataDir = Path.Combine(Path.GetTempPath(), $"kiosk-web-{Guid.NewGuid():N}");
 var avatarDir = Path.Combine(webDataDir, "avatars");
 await using (var host = new KioskWebHost(articles, orders, users, stock, new AuditService(factory), new AvatarStore(avatarDir), new DebtService(factory),
-    new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock), new RatingService(factory), new WishService(factory)))
+    new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock), new RatingService(factory), new WishService(factory),
+    new CommunityService(factory, orders)))
 {
     var started = await host.StartAsync(new ServerSettings { Port = 5199, LanAccess = false });
     Check("Testserver startet auf Port 5199" + (started.Ok ? "" : $" ({started.Error})"), started.Ok);
@@ -813,6 +901,41 @@ await using (var host = new KioskWebHost(articles, orders, users, stock, new Aud
             (await dora.PostAsJsonAsync($"/api/admin/wishes/{wishId}/done", new { value = true })).StatusCode == HttpStatusCode.Forbidden);
         Check("Admin markiert Wunsch als erfüllt",
             (await admin.PostAsJsonAsync($"/api/admin/wishes/{wishId}/done", new { value = true })).IsSuccessStatusCode);
+
+        // ---------- Paket 6 über HTTP: Treffpunkt ----------
+        Check("Treffpunkt abrufbar", (await dora.GetAsync("/api/community")).IsSuccessStatusCode);
+        var giftRes = await customer.PostAsJsonAsync("/api/gifts",
+            new { toUserId = doraNew.User.Id, articleId = clubMate, quantity = 1, message = "Für dich!", showPublic = false });
+        Check("Anna gibt Dora ein Club Mate aus", giftRes.IsSuccessStatusCode);
+        Check("… Dora hat eine neue Nachricht",
+            (await dora.GetFromJsonAsync<JsonElement>("/api/notifications/count")).GetProperty("unread").GetInt32() >= 1);
+        Check("… in Annas Bestellungen steht „an Dora“",
+            (await customer.GetFromJsonAsync<JsonElement>("/api/orders")).EnumerateArray()
+                .Any(o => o.TryGetProperty("giftTo", out var gt) && gt.GetString() == "Dora"));
+        Check("… nicht öffentlich: keine Neuigkeit",
+            !(await dora.GetFromJsonAsync<JsonElement>("/api/community")).GetProperty("activities").EnumerateArray()
+                .Any(a => a.GetProperty("kind").GetString() == "gift"));
+        Check("Rechte: Kunde kann keine Umfrage anlegen",
+            (await dora.PostAsJsonAsync("/api/admin/community/polls", new { question = "Hallo?", options = new[] { "a", "b" } })).StatusCode == HttpStatusCode.Forbidden);
+        var pollRes = await admin.PostAsJsonAsync("/api/admin/community/polls", new { question = "Eis oder Kuchen?", options = new[] { "Eis", "Kuchen" } });
+        var pollId = (await pollRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var pollList = await dora.GetFromJsonAsync<JsonElement>("/api/polls");
+        var kuchen = pollList.EnumerateArray().First(p => p.GetProperty("id").GetInt32() == pollId).GetProperty("options")[1].GetProperty("id").GetInt32();
+        Check("Dora stimmt ab", (await dora.PostAsJsonAsync($"/api/polls/{pollId}/vote", new { optionId = kuchen })).IsSuccessStatusCode);
+        var pollAfter = (await customer.GetFromJsonAsync<JsonElement>("/api/polls")).EnumerateArray().First(p => p.GetProperty("id").GetInt32() == pollId);
+        Check("… Anna sieht 1 Stimme, aber nicht wer", pollAfter.GetProperty("total").GetInt32() == 1
+            && pollAfter.GetProperty("myOptionId").ValueKind == JsonValueKind.Null);
+        var postRes = await dora.PostAsJsonAsync("/api/posts", new { text = "Wer will mit zum Bäcker?" });
+        var postId = (await postRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        Check("Pinnwand über HTTP", postRes.IsSuccessStatusCode
+            && (await customer.PostAsJsonAsync($"/api/posts/{postId}/react", new { emoji = "🎉", value = true })).IsSuccessStatusCode);
+        Check("Rechte: Anna kann Doras Beitrag nicht löschen",
+            (await customer.PostAsync($"/api/posts/{postId}/delete", null)).StatusCode == HttpStatusCode.Forbidden);
+        var doraProfile = await customer.GetFromJsonAsync<JsonElement>($"/api/users/{doraNew.User.Id}/profile");
+        Check("Profil von Dora: privat, keine Einstellungen sichtbar",
+            !doraProfile.GetProperty("isPublic").GetBoolean() && doraProfile.GetProperty("settings").ValueKind == JsonValueKind.Null);
+        Check("Pong-Ergebnis über HTTP", (await dora.PostAsJsonAsync("/api/pong/results", new { points = 7, cpuPoints = 4 })).IsSuccessStatusCode
+            && (await dora.GetFromJsonAsync<JsonElement>("/api/pong/leaderboard")).GetArrayLength() >= 1);
 
         var priv = await guest.GetFromJsonAsync<JsonElement>("/api/privacy");
         Check("Datenschutz ohne Login lesbar (Vorlage)",

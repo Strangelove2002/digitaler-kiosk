@@ -42,6 +42,12 @@ public class RatingService
         {
             r = new Rating { ArticleId = articleId, UserId = userId, CreatedAt = now };
             db.Ratings.Add(r);
+            // Bewertungen sind ohnehin öffentlich – die erste kommt in die Neuigkeiten
+            var u = await db.Users.AsNoTracking().FirstAsync(x => x.Id == userId);
+            var art = await db.Articles.AsNoTracking().FirstAsync(x => x.Id == articleId);
+            CommunityLog.Activity(db, "rating",
+                $"{(string.IsNullOrWhiteSpace(u.DisplayName) ? u.Username : u.DisplayName)} hat {art.Name} bewertet: {CommunityLog.Stars(stars)}",
+                userId, articleId);
         }
         r.Stars = stars;
         r.Comment = comment;
@@ -55,6 +61,7 @@ public class RatingService
     {
         await using var db = _factory.CreateDbContext();
         var n = await db.Ratings.Where(r => r.UserId == userId && r.ArticleId == articleId).ExecuteDeleteAsync();
+        await db.Activities.Where(x => x.Kind == "rating" && x.UserId == userId && x.ArticleId == articleId).ExecuteDeleteAsync();
         return n > 0 ? Result.Success() : Result.Fail("Keine Bewertung vorhanden.");
     }
 
@@ -66,6 +73,7 @@ public class RatingService
         if (r is null) return Result.Fail("Bewertung nicht gefunden.");
         var a = await db.Articles.FirstOrDefaultAsync(x => x.Id == r.ArticleId);
         db.Ratings.Remove(r);
+        await db.Activities.Where(x => x.Kind == "rating" && x.UserId == r.UserId && x.ArticleId == r.ArticleId).ExecuteDeleteAsync();
         Audit.Add(db, actor, "Bewertung gelöscht", a, details:
             $"{r.Stars} Sterne von {r.User?.Username}{(r.Comment is null ? "" : $": „{r.Comment}“")}");
         await db.SaveChangesAsync();

@@ -59,7 +59,7 @@ async function openRatings(articleId, name) {
     ? h('ul', { class: 'ratinglist' }, d.ratings.map((r) => h('li', {},
       raterAvatar(r, 'sm'),
       h('div', {},
-        h('div', {}, h('strong', {}, r.name), r.isOwn && h('span', { class: 'tag' }, 'du'),
+        h('div', {}, typeof personLink === 'function' ? personLink(r) : h('strong', {}, r.name), r.isOwn && h('span', { class: 'tag' }, 'du'),
           h('span', { class: 'stars', 'aria-label': `${r.stars} von 5 Sternen` }, starText(r.stars))),
         r.comment && h('p', { class: 'rcomment' }, r.comment),
         h('div', { class: 'muted small' }, fmtDate(r.date)),

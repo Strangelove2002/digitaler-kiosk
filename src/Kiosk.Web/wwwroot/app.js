@@ -171,7 +171,7 @@ async function boot() {
   const nav = (id, label) => h('button', { class: 'btn navbtn', id: 'nav-' + id, type: 'button', onclick: () => show(id) }, label);
   const isAdmin = state.me && state.me.role === 'Admin';
   const views = (isAdmin ? ADMIN_VIEWS
-    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']]).slice();
+    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['community', 'Treffpunkt'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']]).slice();
   // Lieferanten (Kunde oder Admin) bekommen zusätzlich ihren eigenen Bereich – direkt vor „Einstellungen“.
   if (state.me && state.me.isSupplier) views.splice(views.length - 1, 0, ['supplier', 'Lieferant']);
   if (state.view === 'profile') state.view = 'settings';
@@ -193,6 +193,7 @@ async function boot() {
           avatarEl(me, 'md'),
           h('span', { class: 'who' }, h('strong', {}, me.displayName || me.username),
             h('span', { class: 'muted small' }, roleLabel(me)))),
+        bellButton(' side'),
         h('div', { class: 'debtslot' }),
         h('nav', { class: 'nav' }, views.map(([id, label]) => nav(id, label))),
         cartBtn(''),
@@ -210,6 +211,7 @@ async function boot() {
           h('button', { class: 'btn ghost', type: 'button', 'aria-label': 'Menü öffnen', onclick: () => document.body.classList.add('menu-open') }, '☰'),
           h('div', { class: 'brand' }, '🍬 Kiosk'),
           h('div', { class: 'debtslot' }),
+          bellButton(''),
           cartBtn(' compact'),
           h('button', { class: 'avatarbtn', type: 'button', 'aria-label': 'Einstellungen', onclick: () => show('settings') }, avatarEl(me, 'sm'))),
         h('main', { id: 'main' }))),
@@ -218,6 +220,7 @@ async function boot() {
   updateBadge();
   renderDebtBadge(state.debt);
   refreshDebt();
+  refreshBell();
   loadVersion();
   if (isAdmin && typeof refreshPendingBadge === 'function') refreshPendingBadge();
   show(state.view);
@@ -246,6 +249,7 @@ function versionClick() {
 }
 
 async function show(view) {
+  if (typeof refreshBell === 'function') refreshBell();
   state.view = view;
   document.body.classList.remove('menu-open');
   for (const id of state.navIds || []) {
@@ -259,6 +263,7 @@ async function show(view) {
   else if (view === 'supplier') await viewSupplier();
   else if (view === 'privacy') await viewPrivacy();
   else if (view === 'wishes') await viewWishes();
+  else if (view === 'community') await viewCommunity();
   else viewSettings();
   window.scrollTo(0, 0);
 }
@@ -299,8 +304,10 @@ function viewCatalog() {
     }, 250)
   });
   $('main').replaceChildren(
-    h('div', { class: 'toolbar' }, search), h('div', { class: 'chips', id: 'chips' }), h('div', { id: 'grid' }));
+    h('div', { class: 'toolbar' }, search), h('div', { id: 'commslot' }), h('div', { class: 'chips', id: 'chips' }), h('div', { id: 'grid' }));
   renderChips(); renderGrid();
+  // Geburtstage und Gemeinschaftsziele oben im Shop
+  communityStrip().then((el) => { const slot = $('commslot'); if (el && slot) slot.replaceChildren(el); });
 }
 
 async function setFilter(p) {
@@ -383,7 +390,9 @@ function card(a) {
     h('div', { class: 'stock ' + stockCls }, a.stock <= 0 ? 'Ausverkauft' : a.stock <= 3 ? `Nur noch ${a.stock} verfügbar` : `Verfügbar: ${a.stock}`),
     a.onSale && a.saleEnd && h('div', { class: 'until' }, `Angebot bis ${new Date(a.saleEnd).toLocaleDateString('de-DE')}`),
     h('button', { class: 'btn primary', type: 'button', disabled: left <= 0, onclick: () => addToCart(a) },
-      a.stock <= 0 ? 'Ausverkauft' : left <= 0 ? 'Maximal im Warenkorb' : 'In den Warenkorb'));
+      a.stock <= 0 ? 'Ausverkauft' : left <= 0 ? 'Maximal im Warenkorb' : 'In den Warenkorb'),
+    a.stock > 0 && h('button', { class: 'giftlink', type: 'button', onclick: () => openGift({ articleId: a.id }),
+      'aria-label': `${a.name} jemandem ausgeben` }, '🎁 Jemandem ausgeben'));
 }
 
 function addToCart(a) {
@@ -493,6 +502,7 @@ function orderCard(o) {
       h('span', { class: 'ohtags' }, payTag(o),
         h('span', { class: 'status st' + (STATUS[o.status] || [o.status, 0])[1] }, (STATUS[o.status] || [o.status])[0]))),
     h('div', { class: 'muted small' }, dt.format(new Date(o.createdAt))),
+    o.giftTo && h('p', { class: 'giftinfo' }, `🎁 Ausgegeben an ${o.giftTo}`, o.giftMessage ? ` – „${o.giftMessage}“` : ''),
     h('ul', { class: 'items' }, o.items.map((i) => {
       const mine = (state.myRatings || {})[i.articleId];
       return h('li', {}, h('span', {}, `${i.quantity} × ${i.name}`),
@@ -646,7 +656,9 @@ function viewSettings() {
     h('section', { class: 'panel' },
       h('h3', {}, 'Passwort ändern'),
       passwordForm(false)),
+    h('div', { id: 'profileslot' }),
     h('div', { id: 'privacyslot' })));
+  profileSettings().then((box) => { const slot = $('profileslot'); if (slot) slot.replaceWith(box); });
   if (m.isOwner) privacyEditor().then((box) => { const slot = $('privacyslot'); if (slot) slot.replaceWith(box); });
 }
 

@@ -75,11 +75,11 @@ internal static class RatingEndpoints
         });
 
         // Profilbild eines anderen Nutzers – nur wenn er bewertet oder sich etwas gewünscht hat (sonst privat) oder man Admin ist
-        g.MapGet("/users/{id:int}/avatar", async (int id, UserService users, RatingService ratings, WishService wishes,
+        g.MapGet("/users/{id:int}/avatar", async (int id, UserService users, CommunityService community,
             AvatarStore store, HttpContext ctx) =>
         {
             var isAdmin = ctx.User.IsInRole(nameof(UserRole.Admin));
-            if (id != UserId(ctx) && !isAdmin && !await ratings.HasRatedAsync(id) && !await wishes.HasWishAsync(id))
+            if (id != UserId(ctx) && !isAdmin && !await community.IsVisibleAsync(id))
                 return Results.NotFound();
             var u = await users.GetAsync(id);
             var path = store.PathFor(u?.AvatarFile);

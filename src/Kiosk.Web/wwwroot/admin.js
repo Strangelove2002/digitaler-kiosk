@@ -5,7 +5,7 @@
 
 const ADMIN_VIEWS = [
   ['a-articles', 'Artikel'], ['a-stock', 'Lager'], ['a-suppliers', 'Lieferanten'], ['a-customers', 'Benutzer'],
-  ['a-orders', 'Bestellungen'], ['a-debts', 'Offene Zahlungen'], ['a-cash', 'Kassenbuch'], ['a-report', 'Auswertung'], ['a-audit', 'Protokoll'], ['catalog', 'Shop'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']
+  ['a-orders', 'Bestellungen'], ['a-debts', 'Offene Zahlungen'], ['a-cash', 'Kassenbuch'], ['a-report', 'Auswertung'], ['a-audit', 'Protokoll'], ['catalog', 'Shop'], ['community', 'Treffpunkt'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']
 ];
 
 // Buchungsarten: [Name im Server, Zahlenwert, Beschriftung]

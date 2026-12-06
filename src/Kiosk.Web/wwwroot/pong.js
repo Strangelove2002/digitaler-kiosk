@@ -54,7 +54,21 @@ function openPong() {
   document.addEventListener('keyup', onKeyUp);
   document.addEventListener('visibilitychange', onVis);
 
-  function restart() { st.me = 0; st.cpu = 0; st.over = false; st.paused = false; serve(1); }
+  function restart() { st.me = 0; st.cpu = 0; st.over = false; st.paused = false; saveRow.replaceChildren(); serve(1); }
+
+  // Nach dem Spiel: Ergebnis freiwillig in die Bestenliste eintragen
+  const saveRow = h('div', { class: 'actions pongsave' });
+  overlay.querySelector('.pongbox').append(saveRow);
+  function offerSave() {
+    if (typeof savePongResult !== 'function') return;
+    const me = st.me, cpu = st.cpu;
+    const b = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+      b.disabled = true;
+      if (await savePongResult(me, cpu)) saveRow.replaceChildren(h('span', { class: 'muted small' }, 'Eingetragen ✓ – siehe Treffpunkt → Pong'));
+      else b.disabled = false;
+    } }, `Ergebnis ${me}:${cpu} in die Bestenliste eintragen`);
+    saveRow.replaceChildren(b);
+  }
 
   function step(dt) {
     const k = dt / 16.67;
@@ -84,7 +98,7 @@ function openPong() {
     if (st.bx > W + R) { st.me++; point(1); }
   }
   function point(dir) {
-    if (st.me >= WIN || st.cpu >= WIN) { st.over = true; return; }
+    if (st.me >= WIN || st.cpu >= WIN) { st.over = true; offerSave(); return; }
     serve(dir);
   }
   function draw() {

@@ -25,6 +25,15 @@ public class KioskDbContext : DbContext
     public DbSet<Rating> Ratings => Set<Rating>();
     public DbSet<Wish> Wishes => Set<Wish>();
     public DbSet<WishLike> WishLikes => Set<WishLike>();
+    public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<Activity> Activities => Set<Activity>();
+    public DbSet<CommunityGoal> Goals => Set<CommunityGoal>();
+    public DbSet<Poll> Polls => Set<Poll>();
+    public DbSet<PollOption> PollOptions => Set<PollOption>();
+    public DbSet<PollVote> PollVotes => Set<PollVote>();
+    public DbSet<Post> Posts => Set<Post>();
+    public DbSet<PostReaction> PostReactions => Set<PostReaction>();
+    public DbSet<PongResult> PongResults => Set<PongResult>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -42,6 +51,7 @@ public class KioskDbContext : DbContext
             e.Property(x => x.DisplayName).HasMaxLength(128);
             e.Property(x => x.AvatarFile).HasMaxLength(64);
             e.Property(x => x.CreditLimit).HasConversion(centsNullable);
+            e.HasOne<Article>().WithMany().HasForeignKey(x => x.FavoriteArticleId).OnDelete(DeleteBehavior.SetNull);
         });
 
         b.Entity<Category>(e =>
@@ -78,6 +88,64 @@ public class KioskDbContext : DbContext
             e.Property(x => x.DiscountTotal).HasConversion(cents);
             e.HasIndex(x => x.CreatedAt);
             e.HasOne(x => x.User).WithMany(u => u.Orders).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.Property(x => x.GiftMessage).HasMaxLength(200);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.GiftToUserId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        b.Entity<Notification>(e =>
+        {
+            e.Property(x => x.Kind).HasMaxLength(30);
+            e.Property(x => x.Text).HasMaxLength(300);
+            e.HasIndex(x => new { x.UserId, x.ReadAt });
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<Activity>(e =>
+        {
+            e.Property(x => x.Kind).HasMaxLength(30);
+            e.Property(x => x.Text).HasMaxLength(300);
+            e.HasIndex(x => x.CreatedAt);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<Article>().WithMany().HasForeignKey(x => x.ArticleId).OnDelete(DeleteBehavior.SetNull);
+        });
+        b.Entity<CommunityGoal>(e =>
+        {
+            e.Property(x => x.Title).HasMaxLength(100);
+            e.Property(x => x.Reward).HasMaxLength(200);
+            e.Property(x => x.CreatedBy).HasMaxLength(100);
+            e.HasOne<Category>().WithMany().HasForeignKey(x => x.CategoryId).OnDelete(DeleteBehavior.SetNull);
+        });
+        b.Entity<Poll>(e =>
+        {
+            e.Property(x => x.Question).HasMaxLength(200);
+            e.Property(x => x.CreatedBy).HasMaxLength(100);
+            e.HasMany(x => x.Options).WithOne().HasForeignKey(x => x.PollId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<PollOption>(e => e.Property(x => x.Text).HasMaxLength(100));
+        b.Entity<PollVote>(e =>
+        {
+            e.HasKey(x => new { x.PollId, x.UserId });
+            e.HasOne<Poll>().WithMany().HasForeignKey(x => x.PollId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<PollOption>().WithMany().HasForeignKey(x => x.OptionId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<Post>(e =>
+        {
+            e.Property(x => x.Text).HasMaxLength(280);
+            e.HasIndex(x => x.CreatedAt);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Reactions).WithOne().HasForeignKey(x => x.PostId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<PostReaction>(e =>
+        {
+            e.HasKey(x => new { x.PostId, x.UserId, x.Emoji });
+            e.Property(x => x.Emoji).HasMaxLength(8);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<PongResult>(e =>
+        {
+            e.Ignore(x => x.Won);
+            e.HasIndex(x => x.UserId);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<OrderItem>(e =>

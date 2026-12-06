@@ -23,7 +23,7 @@ public record OrderLineRequest(int ArticleId, int Quantity);
 public record OrderRequest(List<OrderLineRequest>? Lines);
 public record OrderItemDto(int ArticleId, string Name, int Quantity, decimal RegularPrice, decimal UnitPrice, decimal LineTotal);
 public record OrderDto(int Id, DateTime CreatedAt, string Status, decimal Total, decimal DiscountTotal, List<OrderItemDto> Items,
-    decimal Paid);
+    decimal Paid, string? GiftTo = null, string? GiftMessage = null);
 
 internal static class ApiEndpoints
 {
@@ -128,12 +128,19 @@ internal static class ApiEndpoints
             }));
         });
 
-        secured.MapGet("/orders", async (HttpContext ctx, OrderService orders, DebtService debts) =>
+        secured.MapGet("/orders", async (HttpContext ctx, OrderService orders, DebtService debts, CommunityService community) =>
         {
             var id = int.Parse(ClaimValue(ctx.User, ClaimTypes.NameIdentifier)!);
             var list = await orders.GetOrdersAsync(userId: id);
             var paid = await debts.GetPaidByOrderAsync(list.Select(o => o.Id));
-            return Results.Ok(list.Select(o => ToDto(o, paid.GetValueOrDefault(o.Id))));
+            var people = list.Any(o => o.GiftToUserId is not null)
+                ? (await community.DirectoryAsync()).ToDictionary(u => u.Id, u => string.IsNullOrWhiteSpace(u.DisplayName) ? u.Username : u.DisplayName)
+                : new Dictionary<int, string>();
+            return Results.Ok(list.Select(o => ToDto(o, paid.GetValueOrDefault(o.Id)) with
+            {
+                GiftTo = o.GiftToUserId is int g ? people.GetValueOrDefault(g, "jemanden") : null,
+                GiftMessage = o.GiftMessage
+            }));
         });
 
         secured.MapPost("/orders", async (OrderRequest req, HttpContext ctx, OrderService orders, DebtService debts) =>
