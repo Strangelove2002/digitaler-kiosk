@@ -60,7 +60,7 @@ function openPong() {
   const saveRow = h('div', { class: 'actions pongsave' });
   overlay.querySelector('.pongbox').append(saveRow);
   function offerSave() {
-    if (typeof savePongResult !== 'function') return;
+    if (typeof savePongResult !== 'function' || (typeof feat === 'function' && !feat('pongBoard'))) return;
     const me = st.me, cpu = st.cpu;
     const b = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
       b.disabled = true;

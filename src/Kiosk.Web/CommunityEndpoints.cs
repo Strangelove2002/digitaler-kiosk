@@ -34,6 +34,12 @@ internal static class CommunityEndpoints
         reached = g.Goal.ReachedAt is not null, ended = g.Goal.EndAt <= DateTime.UtcNow
     };
 
+    private static bool Flag(Features f, string key) => key switch
+    {
+        "ratings" => f.Ratings, "wishes" => f.Wishes, "gifts" => f.Gifts, "birthdays" => f.Birthdays, "goals" => f.Goals,
+        "polls" => f.Polls, "board" => f.Board, "pongBoard" => f.PongBoard, "news" => f.News, "profiles" => f.Profiles, _ => true
+    };
+
     public static void Map(WebApplication app)
     {
         var g = app.MapGroup("/api").RequireAuthorization();
@@ -45,13 +51,13 @@ internal static class CommunityEndpoints
             var me = UserId(ctx);
             return Results.Ok((await svc.DirectoryAsync()).Where(u => u.Id != me)
                 .Select(u => new PersonDto(u.Id, NameOf(u), null)).ToList());
-        });
+        }).RequireFeature(f => f.Gifts);
 
         g.MapPost("/gifts", async (GiftRequest r, CommunityService svc, HttpContext ctx) =>
         {
             var res = await svc.GiveAsync(UserId(ctx), r.ToUserId, r.ArticleId, r.Quantity, r.Message, r.ShowPublic);
             return res.Ok ? Results.Ok(new { orderId = res.Value!.Id, total = res.Value.Total }) : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.Gifts);
 
         // ---------- Nachrichten (Glocke) ----------
         g.MapGet("/notifications", async (CommunityService svc, HttpContext ctx) =>
@@ -66,12 +72,14 @@ internal static class CommunityEndpoints
         });
 
         // ---------- Startseite/Treffpunkt: Neuigkeiten, Geburtstage, Ziele ----------
-        g.MapGet("/community", async (CommunityService svc) =>
+        g.MapGet("/community", async (CommunityService svc, FeatureStore features) =>
         {
+            var f = features.Get();
             var today = KioskTime.ToLocal(DateTime.UtcNow).Date;
-            var birthdays = await svc.BirthdaysTodayAsync(today);
-            var goals = await svc.GetGoalsAsync();
-            var acts = await svc.GetActivitiesAsync();
+            var birthdays = f.Birthdays ? await svc.BirthdaysTodayAsync(today) : new List<BirthdayPerson>();
+            var goals = f.Goals ? await svc.GetGoalsAsync() : new List<GoalProgress>();
+            var acts = f.News ? (await svc.GetActivitiesAsync(80)).Where(a => FeatureGate.ActivityVisible(f, a.Kind)).Take(40).ToList()
+                : new List<Activity>();
             return Results.Ok(new
             {
                 birthdays = birthdays.Select(b => new PersonDto(b.UserId, b.Name, Av(b.AvatarFile))).ToList(),
@@ -87,12 +95,12 @@ internal static class CommunityEndpoints
                 id = p.Poll.Id, question = p.Poll.Question, closed = p.Poll.IsClosed, createdAt = U(p.Poll.CreatedAt),
                 total = p.Total, myOptionId = p.MyOptionId,
                 options = p.Poll.Options.Select(o => new { id = o.Id, text = o.Text, votes = p.Votes.GetValueOrDefault(o.Id) })
-            })));
+            }))).RequireFeature(f => f.Polls);
         g.MapPost("/polls/{id:int}/vote", async (int id, VoteRequest r, CommunityService svc, HttpContext ctx) =>
         {
             var res = await svc.VoteAsync(UserId(ctx), id, r.OptionId);
             return res.Ok ? Results.NoContent() : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.Polls);
 
         // ---------- Pinnwand ----------
         g.MapGet("/posts", async (CommunityService svc, HttpContext ctx) =>
@@ -105,39 +113,40 @@ internal static class CommunityEndpoints
                 isMine = p.Post.UserId == me,
                 reactions = CommunityService.Emojis.Select(e => new { emoji = e, count = p.Reactions.GetValueOrDefault(e), mine = p.Mine.Contains(e) })
             }));
-        });
+        }).RequireFeature(f => f.Board);
         g.MapPost("/posts", async (PostRequest r, CommunityService svc, HttpContext ctx) =>
         {
             var res = await svc.CreatePostAsync(UserId(ctx), r.Text);
             return res.Ok ? Results.Ok(new { id = res.Value!.Id }) : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.Board);
         g.MapPost("/posts/{id:int}/delete", async (int id, CommunityService svc, HttpContext ctx) =>
         {
             var res = await svc.DeletePostAsync(UserId(ctx), IsAdmin(ctx), id, Actor(ctx));
             return res.Ok ? Results.NoContent() : Fail(res.Error, StatusCodes.Status403Forbidden);
-        });
+        }).RequireFeature(f => f.Board);
         g.MapPost("/posts/{id:int}/react", async (int id, ReactRequest r, CommunityService svc, HttpContext ctx) =>
         {
             var res = await svc.ReactAsync(UserId(ctx), id, r.Emoji ?? "", r.Value);
             return res.Ok ? Results.NoContent() : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.Board);
 
         // ---------- Pong ----------
         g.MapGet("/pong/leaderboard", async (CommunityService svc) =>
             Results.Ok((await svc.PongLeaderboardAsync()).Select(e => new
             {
                 userId = e.UserId, name = e.Name, avatarVersion = Av(e.AvatarFile), wins = e.Wins, games = e.Games, bestMargin = e.BestMargin
-            })));
+            }))).RequireFeature(f => f.PongBoard);
         g.MapPost("/pong/results", async (PongRequest r, CommunityService svc, HttpContext ctx) =>
         {
             var res = await svc.AddPongResultAsync(UserId(ctx), r.Points, r.CpuPoints);
             return res.Ok ? Results.Ok(new { saved = true }) : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.PongBoard);
 
         // ---------- Profil ----------
-        g.MapGet("/users/{id:int}/profile", async (int id, CommunityService svc, HttpContext ctx) =>
+        g.MapGet("/users/{id:int}/profile", async (int id, CommunityService svc, FeatureStore features, HttpContext ctx) =>
         {
             var self = id == UserId(ctx);
+            if (!self && !features.Get().Profiles) return FeatureGate.Off();
             var p = await svc.GetProfileAsync(id, self);
             if (p is null) return Fail("Nicht gefunden.", StatusCodes.Status404NotFound);
             var visible = self || IsAdmin(ctx) || await svc.IsVisibleAsync(id);
@@ -160,6 +169,23 @@ internal static class CommunityEndpoints
             return res.Ok ? Results.NoContent() : Fail(res.Error);
         });
 
+        // ---------- Schalter für Social-Funktionen ----------
+        g.MapGet("/features", (FeatureStore store) => Results.Ok(store.Get()));
+        app.MapGet("/api/admin/features", (FeatureStore store) => Results.Ok(new
+        {
+            values = store.Get(),
+            catalog = Features.Catalog.Select(c => new { key = c.Key, title = c.Title, description = c.Description })
+        })).RequireAuthorization(p => p.RequireRole(nameof(UserRole.Admin)));
+        app.MapPost("/api/admin/features", async (Features f, FeatureStore store, HttpContext ctx, AuditService audit) =>
+        {
+            var old = store.Get();
+            store.Save(f);
+            var changed = Features.Catalog.Select(c => c.Key)
+                .Where(k => Flag(old, k) != Flag(f, k)).Select(k => $"{k}: {(Flag(f, k) ? "an" : "aus")}").ToList();
+            if (changed.Count > 0) await audit.WriteAsync(Actor(ctx), "Social-Funktionen geändert", string.Join(", ", changed));
+            return Results.Ok(store.Get());
+        }).RequireAuthorization(p => p.RequireRole(nameof(UserRole.Admin)));
+
         // ---------- Admin ----------
         admin.MapPost("/goals", async (GoalRequest r, CommunityService svc, HttpContext ctx) =>
         {
@@ -168,26 +194,26 @@ internal static class CommunityEndpoints
             var end = KioskTime.ToUtc(DateTime.SpecifyKind(r.End.Date.AddDays(1), DateTimeKind.Unspecified));
             var res = await svc.CreateGoalAsync(r.Title, r.Reward, r.Target, r.CategoryId, start, end, Actor(ctx));
             return res.Ok ? Results.Ok(new { id = res.Value!.Id }) : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.Goals);
         admin.MapPost("/goals/{id:int}/delete", async (int id, CommunityService svc, HttpContext ctx) =>
         {
             var res = await svc.DeleteGoalAsync(id, Actor(ctx));
             return res.Ok ? Results.NoContent() : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.Goals);
         admin.MapPost("/polls", async (PollRequest r, CommunityService svc, HttpContext ctx) =>
         {
             var res = await svc.CreatePollAsync(r.Question, r.Options ?? new List<string?>(), Actor(ctx));
             return res.Ok ? Results.Ok(new { id = res.Value!.Id }) : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.Polls);
         admin.MapPost("/polls/{id:int}/close", async (int id, FlagRequest r, CommunityService svc) =>
         {
             var res = await svc.SetPollClosedAsync(id, r.Value);
             return res.Ok ? Results.NoContent() : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.Polls);
         admin.MapPost("/polls/{id:int}/delete", async (int id, CommunityService svc, HttpContext ctx) =>
         {
             var res = await svc.DeletePollAsync(id, Actor(ctx));
             return res.Ok ? Results.NoContent() : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.Polls);
     }
 }

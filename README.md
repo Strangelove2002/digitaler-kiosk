@@ -304,3 +304,15 @@ Neuer Menüpunkt **„Treffpunkt“** (für alle) mit Neuigkeiten, Pinnwand, Umf
 - **Neuigkeiten:** Neue Artikel, Bewertungen, erfüllte Wünsche, neue Ziele und Umfragen sowie freiwillig gezeigte Geschenke.
 
 **Datenschutz:** Was jemand kauft oder offen hat, wird nie öffentlich gezeigt. Es gibt keine Ranglisten nach Geld oder Menge. Abstimmungen sind geheim, Geburtstag und öffentliches Profil sind freiwillig. Die Vorlage der Datenschutzerklärung ist entsprechend ergänzt.
+
+**Social-Funktionen ein- und ausschalten**
+- Admin-Menü → „Social-Funktionen“: Schalter für Bewertungen, Wünsche, Einen ausgeben, Geburtstage, Gemeinschaftsziele, Umfragen, Pinnwand, Pong-Bestenliste, Neuigkeiten sowie Profile & Abzeichen.
+- Ausgeschaltet heißt: für Nutzer unsichtbar und auch über die Schnittstelle gesperrt. Vorhandene Daten bleiben erhalten. Jede Änderung wird protokolliert.
+- Gespeichert in `features.json` im Datenordner. Sind alle Treffpunkt-Funktionen aus, verschwindet der Menüpunkt „Treffpunkt“.
+
+**Datenschutz im Admin-Menü**
+- Die Datenschutzerklärung hat einen eigenen Punkt im Admin-Menü („Datenschutz“). Bearbeiten darf nur der Inhaber, andere Admins sehen sie nur.
+
+**Anzeigename**
+- Jeder kann unter „Einstellungen“ → „Anzeigename“ seinen Anzeigenamen ändern (2–40 Zeichen, nicht der Name einer anderen Person).
+- Der Benutzername zum Anmelden bleibt. In den Bestellungen beim Admin steht weiterhin der Benutzername, der Anzeigename klein daneben.

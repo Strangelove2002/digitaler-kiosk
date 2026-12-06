@@ -19,7 +19,7 @@ internal static class WishEndpoints
 
     public static void Map(WebApplication app)
     {
-        var g = app.MapGroup("/api/wishes").RequireAuthorization();
+        var g = app.MapGroup("/api/wishes").RequireAuthorization().RequireFeature(f => f.Wishes);
 
         g.MapGet("", async (WishService svc, HttpContext ctx) =>
         {
@@ -47,7 +47,7 @@ internal static class WishEndpoints
             return res.Ok ? Results.NoContent() : Fail(res.Error, StatusCodes.Status403Forbidden);
         });
 
-        var admin = app.MapGroup("/api/admin/wishes").RequireAuthorization(p => p.RequireRole(nameof(UserRole.Admin)));
+        var admin = app.MapGroup("/api/admin/wishes").RequireAuthorization(p => p.RequireRole(nameof(UserRole.Admin))).RequireFeature(f => f.Wishes);
         admin.MapPost("/{id:int}/done", async (int id, FlagRequest r, WishService svc, HttpContext ctx) =>
         {
             var res = await svc.SetDoneAsync(id, r.Value, Actor(ctx));

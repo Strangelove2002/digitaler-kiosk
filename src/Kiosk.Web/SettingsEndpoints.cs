@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http.Features;
 namespace Kiosk.Web;
 
 public record ThemeRequest(string? Theme);
+public record DisplayNameRequest(string? DisplayName);
 
 /// <summary>Persönliche Einstellungen: Darstellung und Profilbild. Jeder Nutzer ändert nur sein eigenes Konto.</summary>
 internal static class SettingsEndpoints
@@ -19,6 +20,12 @@ internal static class SettingsEndpoints
     public static void Map(WebApplication app)
     {
         var g = app.MapGroup("/api").RequireAuthorization();
+
+        g.MapPost("/settings/display-name", async (DisplayNameRequest r, UserService users, HttpContext ctx) =>
+        {
+            var res = await users.ChangeOwnDisplayNameAsync(UserId(ctx), r.DisplayName);
+            return res.Ok ? Results.NoContent() : Fail(res.Error);
+        });
 
         g.MapPost("/settings/theme", async (ThemeRequest r, UserService users, HttpContext ctx) =>
         {

@@ -5,7 +5,7 @@
 
 const ADMIN_VIEWS = [
   ['a-articles', 'Artikel'], ['a-stock', 'Lager'], ['a-suppliers', 'Lieferanten'], ['a-customers', 'Benutzer'],
-  ['a-orders', 'Bestellungen'], ['a-debts', 'Offene Zahlungen'], ['a-cash', 'Kassenbuch'], ['a-report', 'Auswertung'], ['a-audit', 'Protokoll'], ['catalog', 'Shop'], ['community', 'Treffpunkt'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']
+  ['a-orders', 'Bestellungen'], ['a-debts', 'Offene Zahlungen'], ['a-cash', 'Kassenbuch'], ['a-report', 'Auswertung'], ['a-audit', 'Protokoll'], ['a-social', 'Social-Funktionen'], ['a-privacy', 'Datenschutz'], ['catalog', 'Shop'], ['community', 'Treffpunkt'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']
 ];
 
 // Buchungsarten: [Name im Server, Zahlenwert, Beschriftung]
@@ -91,6 +91,8 @@ async function adminShow(view) {
   if (view === 'a-cash') return aCash();
   if (view === 'a-report') return aReport();
   if (view === 'a-suppliers') return aSuppliers();
+  if (view === 'a-social') return aSocial();
+  if (view === 'a-privacy') return aPrivacy();
 }
 
 // =====================================================================
@@ -634,9 +636,10 @@ function renderOrders() {
     const st = STATUS[o.status] || [o.status, 0];
     return h('article', { class: 'panel' },
       h('div', { class: 'ohead' },
-        h('strong', {}, `#${o.id} · ${o.customer || o.username}`),
+        h('strong', {}, `#${o.id} · ${o.username}`),
         h('span', { class: 'ohtags' }, payTag(o), h('span', { class: 'status st' + st[1] }, st[0]))),
-      h('div', { class: 'muted small' }, `${dt.format(new Date(o.createdAt))} · ${o.username}`),
+      h('div', { class: 'muted small' }, dt.format(new Date(o.createdAt)),
+        o.customer && o.customer !== o.username ? ` · Anzeigename: ${o.customer}` : ''),
       h('ul', { class: 'items' }, o.items.map((i) =>
         h('li', {}, h('span', {}, `${i.quantity} × ${i.name}`), h('span', {}, eur.format(i.lineTotal))))),
       h('div', { class: 'sum' }, h('span', {}, 'Gesamt'), h('span', {}, eur.format(o.total))),
@@ -1467,4 +1470,57 @@ async function correctBatch(b, a) {
     if (a) adm.stockArticle = String(a.id);
     aStock();
   } catch (e) { report(e); }
+}
+
+
+// =====================================================================
+// Social-Funktionen ein-/ausschalten
+// =====================================================================
+async function aSocial() {
+  let d;
+  try { d = await api('/admin/features'); } catch (e) { return report(e); }
+  const values = { ...d.values };
+  const msg = h('p', { class: 'muted small', 'aria-live': 'polite' });
+  const save = async (key, input) => {
+    values[key] = input.checked;
+    input.disabled = true;
+    try {
+      state.features = await api('/admin/features', 'POST', values);
+      msg.textContent = `${d.catalog.find((c) => c.key === key).title} ist jetzt ${input.checked ? 'eingeschaltet' : 'ausgeschaltet'}.`;
+      toast(msg.textContent);
+      boot();   // Menü (Treffpunkt, Wünsche) sofort anpassen
+    } catch (e) { input.checked = !input.checked; values[key] = input.checked; report(e); }
+    finally { input.disabled = false; }
+  };
+  $('main').replaceChildren(h('div', { class: 'stack narrowtext' },
+    h('div', { class: 'headrow' }, h('h2', {}, 'Social-Funktionen')),
+    h('p', { class: 'muted' }, 'Hier legst du fest, welche gemeinsamen Funktionen die Nutzer sehen. Ausgeschaltet heißt: unsichtbar und gesperrt. '
+      + 'Bereits vorhandene Beiträge, Wünsche usw. bleiben gespeichert und sind nach dem Einschalten wieder da.'),
+    h('section', { class: 'panel' }, h('ul', { class: 'switchlist' }, d.catalog.map((c) => {
+      const input = h('input', { type: 'checkbox', role: 'switch', id: 'feat-' + c.key });
+      input.checked = values[c.key] !== false;
+      input.addEventListener('change', () => save(c.key, input));
+      return h('li', {}, h('label', { class: 'switch', for: 'feat-' + c.key },
+        h('span', { class: 'switchtext' }, h('strong', {}, c.title), h('span', { class: 'muted small' }, c.description)),
+        input, h('span', { class: 'slider', 'aria-hidden': 'true' })));
+    }))),
+    msg,
+    h('p', { class: 'hint' }, 'Sind Neuigkeiten, Pinnwand, Umfragen, Pong-Bestenliste, Ziele, Geburtstage und „Einen ausgeben“ alle aus, verschwindet der Menüpunkt „Treffpunkt“.')));
+}
+
+// =====================================================================
+// Datenschutzerklärung (bearbeiten darf nur der Inhaber)
+// =====================================================================
+async function aPrivacy() {
+  if (state.me.isOwner) {
+    const box = await privacyEditor();
+    $('main').replaceChildren(h('div', { class: 'stack narrowtext' }, h('div', { class: 'headrow' }, h('h2', {}, 'Datenschutzerklärung')), box));
+    return;
+  }
+  let d;
+  try { d = await api('/privacy'); } catch (e) { return report(e); }
+  $('main').replaceChildren(h('div', { class: 'stack narrowtext' },
+    h('div', { class: 'headrow' }, h('h2', {}, 'Datenschutzerklärung')),
+    h('p', { class: 'hint' }, 'Ändern kann die Datenschutzerklärung nur der Inhaber.'),
+    h('section', { class: 'panel' }, privacyContent(d.text))));
 }

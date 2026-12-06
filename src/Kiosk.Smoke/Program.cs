@@ -937,6 +937,40 @@ await using (var host = new KioskWebHost(articles, orders, users, stock, new Aud
         Check("Pong-Ergebnis über HTTP", (await dora.PostAsJsonAsync("/api/pong/results", new { points = 7, cpuPoints = 4 })).IsSuccessStatusCode
             && (await dora.GetFromJsonAsync<JsonElement>("/api/pong/leaderboard")).GetArrayLength() >= 1);
 
+        // ---------- Schalter für Social-Funktionen ----------
+        Check("Rechte: Kunde kann Social-Funktionen nicht schalten",
+            (await customer.PostAsJsonAsync("/api/admin/features", new { board = false })).StatusCode == HttpStatusCode.Forbidden);
+        var featOff = await admin.PostAsJsonAsync("/api/admin/features",
+            new { ratings = false, wishes = true, gifts = false, birthdays = true, goals = true, polls = true, board = false, pongBoard = false, news = true, profiles = false });
+        Check("Admin schaltet Pinnwand, Pong-Bestenliste, Ausgeben, Bewertungen und Profile aus", featOff.IsSuccessStatusCode
+            && !(await dora.GetFromJsonAsync<JsonElement>("/api/features")).GetProperty("board").GetBoolean());
+        Check("… Pinnwand, Pong-Bestenliste und Ausgeben sind gesperrt",
+            (await dora.GetAsync("/api/posts")).StatusCode == HttpStatusCode.Forbidden
+            && (await dora.PostAsJsonAsync("/api/pong/results", new { points = 7, cpuPoints = 1 })).StatusCode == HttpStatusCode.Forbidden
+            && (await customer.PostAsJsonAsync("/api/gifts", new { toUserId = doraNew.User.Id, articleId = clubMate, quantity = 1 })).StatusCode == HttpStatusCode.Forbidden);
+        Check("… Bewertungen ausgeblendet und gesperrt",
+            (await dora.GetFromJsonAsync<JsonElement>("/api/articles")).EnumerateArray().All(a => a.GetProperty("ratingCount").GetInt32() == 0)
+            && (await dora.GetAsync($"/api/articles/{clubMate}/ratings")).StatusCode == HttpStatusCode.Forbidden);
+        Check("… fremde Profile gesperrt, eigenes geht (Einstellungen)",
+            (await customer.GetAsync($"/api/users/{doraNew.User.Id}/profile")).StatusCode == HttpStatusCode.Forbidden
+            && (await dora.GetAsync($"/api/users/{doraNew.User.Id}/profile")).IsSuccessStatusCode);
+        Check("… Umfragen bleiben an", (await dora.GetAsync("/api/polls")).IsSuccessStatusCode);
+        Check("Alles wieder einschalten", (await admin.PostAsJsonAsync("/api/admin/features", new { ratings = true, wishes = true, gifts = true, birthdays = true, goals = true, polls = true, board = true, pongBoard = true, news = true, profiles = true })).IsSuccessStatusCode
+            && (await dora.GetAsync("/api/posts")).IsSuccessStatusCode);
+
+        // ---------- Anzeigename selbst ändern ----------
+        Check("Anzeigename ändern", (await customer.PostAsJsonAsync("/api/settings/display-name", new { displayName = "  Anni  Banani " })).IsSuccessStatusCode
+            && (await customer.GetFromJsonAsync<JsonElement>("/api/me")).GetProperty("displayName").GetString() == "Anni Banani");
+        Check("… nicht den Namen anderer übernehmen",
+            (await customer.PostAsJsonAsync("/api/settings/display-name", new { displayName = "dora" })).StatusCode == HttpStatusCode.BadRequest
+            && (await customer.PostAsJsonAsync("/api/settings/display-name", new { displayName = "ADMIN" })).StatusCode == HttpStatusCode.BadRequest);
+        Check("… zu kurz/zu lang abgelehnt",
+            (await customer.PostAsJsonAsync("/api/settings/display-name", new { displayName = "A" })).StatusCode == HttpStatusCode.BadRequest
+            && (await customer.PostAsJsonAsync("/api/settings/display-name", new { displayName = new string('x', 41) })).StatusCode == HttpStatusCode.BadRequest);
+        var adminOrders = await admin.GetFromJsonAsync<JsonElement>("/api/admin/orders");
+        Check("… Bestellungen beim Admin behalten den Benutzernamen",
+            adminOrders.EnumerateArray().Any(o => o.GetProperty("username").GetString() == "anna" && o.GetProperty("customer").GetString() == "Anni Banani"));
+
         var priv = await guest.GetFromJsonAsync<JsonElement>("/api/privacy");
         Check("Datenschutz ohne Login lesbar (Vorlage)",
             priv.GetProperty("isTemplate").GetBoolean() && priv.GetProperty("text").GetString()!.Contains("Datenschutzerklärung"));

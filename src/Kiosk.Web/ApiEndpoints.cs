@@ -112,11 +112,11 @@ internal static class ApiEndpoints
         secured.MapGet("/categories", async (ArticleService articles) =>
             Results.Ok((await articles.GetCategoriesAsync()).Select(c => new CategoryDto(c.Id, c.Name))));
 
-        secured.MapGet("/articles", async (ArticleService articles, RatingService ratings) =>
+        secured.MapGet("/articles", async (ArticleService articles, RatingService ratings, FeatureStore features) =>
         {
             var now = DateTime.UtcNow;
             var list = await articles.ListAsync(onlyActive: true);
-            var sums = await ratings.GetSummariesAsync();
+            var sums = features.Get().Ratings ? await ratings.GetSummariesAsync() : new Dictionary<int, RatingSummary>();
             return Results.Ok(list.Select(a =>
             {
                 var onSale = a.IsOnSale(now);

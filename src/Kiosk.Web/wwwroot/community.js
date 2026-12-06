@@ -7,9 +7,13 @@
 // Breite per CSSOM setzen (style-Attribute sind durch die CSP gesperrt)
 const widthEl = (el, pct) => { el.style.width = `${pct}%`; return el; };
 const nameOf = (x) => x.name;
-const personLink = (p) => h('button', { class: 'namelink', type: 'button', onclick: () => openProfile(p.userId) }, p.name);
-const personAvatar = (p, size) => h('button', { class: 'avatarlink', type: 'button', 'aria-label': `Profil von ${p.name}`,
-  onclick: () => openProfile(p.userId) }, raterAvatar(p, size));
+// Ohne Profile (ausgeschaltet) sind Namen und Bilder nicht anklickbar
+const personLink = (p) => feat('profiles')
+  ? h('button', { class: 'namelink', type: 'button', onclick: () => openProfile(p.userId) }, p.name)
+  : h('strong', {}, p.name);
+const personAvatar = (p, size) => feat('profiles')
+  ? h('button', { class: 'avatarlink', type: 'button', 'aria-label': `Profil von ${p.name}`, onclick: () => openProfile(p.userId) }, raterAvatar(p, size))
+  : raterAvatar(p, size);
 const ago = (iso) => {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
   if (s < 60) return 'gerade eben';
@@ -99,22 +103,25 @@ async function openProfile(userId) {
     h('h4', {}, 'Abzeichen'), badges,
     p.ratings.length > 0 && [h('h4', {}, 'Letzte Bewertungen'), h('ul', { class: 'plain' }, p.ratings.map((r) =>
       h('li', {}, h('span', { class: 'stars' }, starText(r.stars)), ` ${r.article}`, r.comment && h('span', { class: 'muted' }, ` – „${r.comment}“`))))],
-    !p.isSelf && h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => openGift({ toUserId: p.userId }) }, '🎁 Etwas ausgeben')),
+    !p.isSelf && feat('gifts') && h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => openGift({ toUserId: p.userId }) }, '🎁 Etwas ausgeben')),
     p.isSelf && h('p', { class: 'hint' }, p.isPublic ? 'Dein Profil ist öffentlich.' : 'Abzeichen und Lieblingsprodukt sind nur für dich sichtbar.',
       ' Ändern unter „Einstellungen“.'));
 }
 
 // ---------- Treffpunkt ----------
 async function viewCommunity() {
-  state.commTab = state.commTab || 'news';
+  const tabs = [['news', 'Neuigkeiten', feat('news') || feat('goals') || feat('birthdays')], ['board', 'Pinnwand', feat('board')],
+    ['polls', 'Umfragen', feat('polls')], ['pong', '🏓 Pong', feat('pongBoard')]].filter((t) => t[2]);
+  if (!tabs.some((t) => t[0] === state.commTab)) state.commTab = tabs.length ? tabs[0][0] : 'news';
   const tab = (k, label) => h('button', { class: 'chip' + (state.commTab === k ? ' active' : ''), type: 'button',
     onclick: () => { state.commTab = k; viewCommunity(); } }, label);
   const body = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Lädt …'));
   $('main').replaceChildren(h('div', { class: 'stack' },
     h('div', { class: 'headrow' }, h('h2', {}, '🤝 Treffpunkt'),
-      h('button', { class: 'btn', type: 'button', onclick: () => openGift() }, '🎁 Jemandem etwas ausgeben')),
-    h('div', { class: 'chips' }, tab('news', 'Neuigkeiten'), tab('board', 'Pinnwand'), tab('polls', 'Umfragen'), tab('pong', '🏓 Pong')),
+      feat('gifts') && h('button', { class: 'btn', type: 'button', onclick: () => openGift() }, '🎁 Jemandem etwas ausgeben')),
+    tabs.length > 1 && h('div', { class: 'chips' }, tabs.map(([k, label]) => tab(k, label))),
     body));
+  if (!tabs.length) { body.replaceChildren(h('p', { class: 'muted' }, 'Hier gibt es gerade nichts. 🙂')); return; }
   try {
     const t = state.commTab;
     body.replaceChildren(...[].concat(t === 'board' ? await boardView() : t === 'polls' ? await pollsView()
@@ -125,9 +132,9 @@ async function viewCommunity() {
 function birthdayBanner(list) {
   return list.length > 0 && h('section', { class: 'panel bday' }, list.map((b) => h('div', { class: 'bdayrow' },
     personAvatar(b, 'sm'), h('span', {}, '🎂 Heute hat ', personLink(b), ' Geburtstag!'),
-    b.userId !== state.me.id
-      ? h('button', { class: 'btn small', type: 'button', onclick: () => openGift({ toUserId: b.userId }) }, '🎁 Etwas ausgeben')
-      : h('span', {}, '🥳 Alles Gute!'))));
+    b.userId === state.me.id ? h('span', {}, '🥳 Alles Gute!') : !feat('gifts') ? null
+      : h('button', { class: 'btn small', type: 'button', onclick: () => openGift({ toUserId: b.userId }) }, '🎁 Etwas ausgeben')
+    )));
 }
 
 function goalCard(g) {
@@ -177,8 +184,8 @@ async function newsView() {
   const acts = d.activities.length
     ? h('ul', { class: 'feed' }, d.activities.map((a) => h('li', {}, h('span', {}, a.text), h('span', { class: 'muted small' }, ago(a.createdAt)))))
     : h('p', { class: 'muted' }, 'Noch nichts passiert. Bewerte etwas, wünsch dir was oder gib jemandem einen aus!');
-  return [birthdayBanner(d.birthdays), ...d.goals.map(goalCard), state.me.role === 'Admin' && goalForm(),
-    h('h3', {}, 'Neuigkeiten'), acts].filter(Boolean);
+  return [birthdayBanner(d.birthdays), ...d.goals.map(goalCard), state.me.role === 'Admin' && feat('goals') && goalForm(),
+    feat('news') && h('h3', {}, 'Neuigkeiten'), feat('news') && acts].filter(Boolean);
 }
 
 async function boardView() {
@@ -297,6 +304,7 @@ async function communityStrip() {
 
 // ---------- Einstellungen: Profil ----------
 async function profileSettings() {
+  if (!feat('birthdays') && !feat('profiles')) return null;
   let p;
   try { p = await api(`/users/${state.me.id}/profile`); } catch { return h('div'); }
   const s = p.settings || {};
@@ -309,9 +317,10 @@ async function profileSettings() {
   const pub = h('input', { type: 'checkbox' }); pub.checked = !!p.isPublic;
   const err = h('p', { class: 'error', role: 'alert' });
   return h('section', { class: 'panel' }, h('h3', {}, 'Profil & Geburtstag'),
-    h('div', { class: 'formgrid' }, field('Geburtstag: Tag', day), field('Monat', month), field('Lieblingsprodukt', fav)),
-    h('span', { class: 'hint' }, 'Freiwillig. Dein Geburtstag (ohne Jahr) wird am Tag im Treffpunkt angezeigt, damit andere gratulieren können.'),
-    h('label', { class: 'check' }, pub, ' Abzeichen und Lieblingsprodukt in meinem Profil für andere zeigen'),
+    h('div', { class: 'formgrid' }, feat('birthdays') && [field('Geburtstag: Tag', day), field('Monat', month)],
+      feat('profiles') && field('Lieblingsprodukt', fav)),
+    feat('birthdays') && h('span', { class: 'hint' }, 'Freiwillig. Dein Geburtstag (ohne Jahr) wird am Tag im Treffpunkt angezeigt, damit andere gratulieren können.'),
+    feat('profiles') && h('label', { class: 'check' }, pub, ' Abzeichen und Lieblingsprodukt in meinem Profil für andere zeigen'),
     err,
     h('div', { class: 'actions' },
       h('button', { class: 'btn primary', type: 'button', onclick: async () => {
@@ -322,5 +331,5 @@ async function profileSettings() {
           toast('Profil gespeichert.');
         } catch (ex) { errText(err, ex); }
       } }, 'Speichern'),
-      h('button', { class: 'btn', type: 'button', onclick: () => openProfile(state.me.id) }, 'Mein Profil ansehen')));
+      feat('profiles') && h('button', { class: 'btn', type: 'button', onclick: () => openProfile(state.me.id) }, 'Mein Profil ansehen')));
 }

@@ -166,7 +166,10 @@ async function logout() {
 
 // ---------- Rahmen ----------
 async function boot() {
-  try { state.categories = await api('/categories'); await loadCatalog(); }
+  try {
+    [state.categories, state.features] = await Promise.all([api('/categories'), api('/features').catch(() => ({}))]);
+    await loadCatalog();
+  }
   catch (e) { report(e); return; }
   const nav = (id, label) => h('button', { class: 'btn navbtn', id: 'nav-' + id, type: 'button', onclick: () => show(id) }, label);
   const isAdmin = state.me && state.me.role === 'Admin';
@@ -174,6 +177,12 @@ async function boot() {
     : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['community', 'Treffpunkt'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']]).slice();
   // Lieferanten (Kunde oder Admin) bekommen zusätzlich ihren eigenen Bereich – direkt vor „Einstellungen“.
   if (state.me && state.me.isSupplier) views.splice(views.length - 1, 0, ['supplier', 'Lieferant']);
+  // Ausgeschaltete Social-Funktionen nicht im Menü zeigen
+  for (const [id, on] of [['community', communityOn()], ['wishes', feat('wishes')]]) {
+    const i = views.findIndex((v) => v[0] === id);
+    if (!on && i >= 0) views.splice(i, 1);
+  }
+  if ((state.view === 'community' && !communityOn()) || (state.view === 'wishes' && !feat('wishes'))) state.view = 'catalog';
   if (state.view === 'profile') state.view = 'settings';
   state.navIds = views.map((v) => v[0]);
   // Admin startet nach dem Anmelden in der Artikelverwaltung; spätere Neuaufbauten behalten die Ansicht.
@@ -225,6 +234,10 @@ async function boot() {
   if (isAdmin && typeof refreshPendingBadge === 'function') refreshPendingBadge();
   show(state.view);
 }
+
+/** Ist eine Social-Funktion eingeschaltet? (Standard: ja) */
+function feat(key) { return !state.features || state.features[key] !== false; }
+function communityOn() { return ['news', 'board', 'polls', 'pongBoard', 'goals', 'birthdays', 'gifts'].some(feat); }
 
 function roleLabel(me) {
   const base = me.isOwner ? 'Inhaber' : me.role === 'Admin' ? 'Administrator' : 'Kunde';
@@ -391,7 +404,7 @@ function card(a) {
     a.onSale && a.saleEnd && h('div', { class: 'until' }, `Angebot bis ${new Date(a.saleEnd).toLocaleDateString('de-DE')}`),
     h('button', { class: 'btn primary', type: 'button', disabled: left <= 0, onclick: () => addToCart(a) },
       a.stock <= 0 ? 'Ausverkauft' : left <= 0 ? 'Maximal im Warenkorb' : 'In den Warenkorb'),
-    a.stock > 0 && h('button', { class: 'giftlink', type: 'button', onclick: () => openGift({ articleId: a.id }),
+    a.stock > 0 && feat('gifts') && h('button', { class: 'giftlink', type: 'button', onclick: () => openGift({ articleId: a.id }),
       'aria-label': `${a.name} jemandem ausgeben` }, '🎁 Jemandem ausgeben'));
 }
 
@@ -507,7 +520,7 @@ function orderCard(o) {
       const mine = (state.myRatings || {})[i.articleId];
       return h('li', {}, h('span', {}, `${i.quantity} × ${i.name}`),
         h('span', { class: 'itemright' },
-          o.status !== 'Storniert' && h('button', {
+          o.status !== 'Storniert' && feat('ratings') && h('button', {
             class: 'ratebtn' + (mine ? ' rated' : ''), type: 'button',
             title: mine ? `Deine Bewertung: ${mine} Sterne – ändern` : `${i.name} bewerten`,
             'aria-label': mine ? `${i.name}: deine Bewertung ${mine} Sterne, ändern` : `${i.name} bewerten`,
@@ -653,13 +666,12 @@ function viewSettings() {
       h('h3', {}, 'Darstellung'),
       themeSwitch(true),
       h('p', { class: 'hint' }, '„System“ folgt der Einstellung deines Geräts. Die Auswahl wird in deinem Konto gespeichert und gilt auf allen Geräten.')),
+    displayNameForm(m),
     h('section', { class: 'panel' },
       h('h3', {}, 'Passwort ändern'),
       passwordForm(false)),
-    h('div', { id: 'profileslot' }),
-    h('div', { id: 'privacyslot' })));
-  profileSettings().then((box) => { const slot = $('profileslot'); if (slot) slot.replaceWith(box); });
-  if (m.isOwner) privacyEditor().then((box) => { const slot = $('privacyslot'); if (slot) slot.replaceWith(box); });
+    h('div', { id: 'profileslot' })));
+  profileSettings().then((box) => { const slot = $('profileslot'); if (slot && box) slot.replaceWith(box); });
 }
 
 async function uploadAvatar(e, err) {
@@ -701,3 +713,25 @@ async function removeAvatar(err) {
     if (state.me.mustChangePassword) renderChangePassword(true); else boot();
   } catch { renderLogin(); }
 })();
+
+
+/** Anzeigename selbst ändern. Der Benutzername (Anmeldung, Bestellungen beim Admin) bleibt gleich. */
+function displayNameForm(m) {
+  const input = h('input', { type: 'text', maxlength: '40', autocomplete: 'nickname', value: m.displayName || m.username });
+  const err = h('p', { class: 'error', role: 'alert' });
+  return h('section', { class: 'panel' }, h('h3', {}, 'Anzeigename'),
+    h('form', {
+      class: 'stack', onsubmit: async (e) => {
+        e.preventDefault(); err.textContent = '';
+        try {
+          await api('/settings/display-name', 'POST', { displayName: input.value });
+          state.me = await api('/me');
+          toast('Anzeigename geändert.');
+          boot();
+        } catch (ex) { errText(err, ex); }
+      }
+    },
+      h('label', {}, 'So sehen dich andere (Bewertungen, Wünsche, Treffpunkt)', input),
+      h('span', { class: 'hint' }, `Dein Benutzername „${m.username}“ zum Anmelden bleibt gleich. In den Bestellungen sieht der Kiosk weiterhin den Benutzernamen.`),
+      err, h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'submit' }, 'Speichern'))));
+}

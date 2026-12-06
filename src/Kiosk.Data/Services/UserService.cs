@@ -63,6 +63,29 @@ public class UserService
         return Result.Success();
     }
 
+    /// <summary>Nutzer ändert seinen eigenen Anzeigenamen. Der Benutzername (Anmeldung, Bestellungen) bleibt.
+    /// Damit sich niemand als jemand anderes ausgibt, darf der Name keinem anderen Benutzer- oder Anzeigenamen gleichen.</summary>
+    public async Task<Result> ChangeOwnDisplayNameAsync(int userId, string? displayName)
+    {
+        var name = string.Join(' ', (displayName ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (name.Length < 2) return Result.Fail("Der Anzeigename muss mindestens 2 Zeichen lang sein.");
+        if (name.Length > 40) return Result.Fail("Der Anzeigename darf höchstens 40 Zeichen lang sein.");
+        if (name.Any(char.IsControl)) return Result.Fail("Der Anzeigename enthält ungültige Zeichen.");
+        await using var db = _factory.CreateDbContext();
+        var u = await db.Users.FirstOrDefaultAsync(x => x.Id == userId);
+        if (u is null) return Result.Fail("Benutzer nicht gefunden.");
+        if (u.DisplayName == name) return Result.Success();
+        var lower = name.ToLowerInvariant();
+        var others = await db.Users.Where(x => x.Id != userId).Select(x => new { x.Username, x.DisplayName }).ToListAsync();
+        if (others.Any(o => o.Username.ToLowerInvariant() == lower || (o.DisplayName ?? "").ToLowerInvariant() == lower))
+            return Result.Fail("Diesen Namen verwendet schon jemand anderes.");
+        var old = u.DisplayName;
+        u.DisplayName = name;
+        Audit.Add(db, u.Username, "Anzeigename geändert", details: $"Benutzer {u.Username}: „{old}“ → „{name}“");
+        await db.SaveChangesAsync();
+        return Result.Success();
+    }
+
     public async Task<Result> SetLockedAsync(int userId, bool locked, string actor)
     {
         await using var db = _factory.CreateDbContext();

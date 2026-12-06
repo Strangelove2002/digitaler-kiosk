@@ -9,6 +9,14 @@ public class AuditService
     private readonly IDbContextFactory<KioskDbContext> _factory;
     public AuditService(IDbContextFactory<KioskDbContext> factory) => _factory = factory;
 
+    /// <summary>Einzelnen Protokolleintrag schreiben (z. B. für Einstellungen außerhalb der Datenbank).</summary>
+    public async Task WriteAsync(string actor, string action, string? details)
+    {
+        await using var db = _factory.CreateDbContext();
+        Audit.Add(db, actor, action, null, details: details);
+        await db.SaveChangesAsync();
+    }
+
     public async Task<List<AuditEntry>> ListAsync(string? search = null, DateTime? fromUtc = null, DateTime? toUtc = null, int max = 500)
     {
         await using var db = _factory.CreateDbContext();

@@ -19,6 +19,7 @@ function raterAvatar(r, size) {
 
 /** Zeile auf der Artikelkarte: Durchschnitt, Anzahl und wer zuletzt bewertet hat. */
 function ratingRow(a) {
+  if (typeof feat === 'function' && !feat('ratings')) return null;
   const label = a.ratingCount
     ? `${fmtAvg(a.ratingAvg)} von 5 Sternen, ${a.ratingCount} Bewertungen. Zuletzt bewertet von ${a.lastRater ? a.lastRater.name : ''}`
     : 'Noch keine Bewertungen';

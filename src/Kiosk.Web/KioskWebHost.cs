@@ -27,6 +27,7 @@ public sealed class KioskWebHost : IAsyncDisposable
     private readonly WishService _wishes;
     private readonly CommunityService _community;
     private readonly PrivacyStore _privacy;
+    private readonly FeatureStore _features;
     private WebApplication? _app;
 
     public KioskWebHost(ArticleService articles, OrderService orders, UserService users,
@@ -38,6 +39,7 @@ public sealed class KioskWebHost : IAsyncDisposable
         _wishes = wishes;
         _ratings = ratings;
         _privacy = new PrivacyStore(Path.GetDirectoryName(Path.GetFullPath(avatars.Folder))!);
+        _features = new FeatureStore(Path.GetDirectoryName(Path.GetFullPath(avatars.Folder))!);
         _suppliers = suppliers;
         _reports = reports;
         _favorites = favorites;
@@ -98,6 +100,7 @@ public sealed class KioskWebHost : IAsyncDisposable
         builder.Services.AddSingleton(_wishes);
         builder.Services.AddSingleton(_community);
         builder.Services.AddSingleton(_privacy);
+        builder.Services.AddSingleton(_features);
 
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
         {

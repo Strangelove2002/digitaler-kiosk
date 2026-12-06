@@ -424,3 +424,17 @@ tr.next .tag { margin-left: .4rem; }
 .plain { list-style: none; padding: 0; margin: 0; display: grid; gap: .3rem; }
 .pongsave { justify-content: center; margin-top: .6rem; }
 .modalbox h4 { margin: 1rem 0 .4rem; }
+
+/* ---------- Schalter (Social-Funktionen) ---------- */
+.switchlist { list-style: none; margin: 0; padding: 0; display: grid; }
+.switchlist li + li { border-top: 1px solid var(--line); }
+.switch { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1rem; padding: .8rem 0; cursor: pointer; position: relative; }
+.switchtext { display: grid; gap: .1rem; }
+.switch input { position: absolute; opacity: 0; width: 52px; height: 30px; right: 0; margin: 0; cursor: pointer; }
+.switch .slider { width: 52px; height: 30px; border-radius: 999px; background: var(--line); position: relative; transition: background .2s; }
+.switch .slider::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%;
+                         background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s; }
+.switch input:checked + .slider { background: var(--ok); }
+.switch input:checked + .slider::after { transform: translateX(22px); }
+.switch input:focus-visible + .slider { outline: 2px solid var(--primary); outline-offset: 2px; }
+.switch input:disabled + .slider { opacity: .6; }
