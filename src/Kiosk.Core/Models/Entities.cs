@@ -155,6 +155,8 @@ public class StockMovement
     public int? OrderId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     /// <summary>Einkaufspreis je Stück zum Buchungszeitpunkt (für Abschreibungen bei Schwund/Inventur).</summary>
+    /// <summary>Nur manuelle Verkäufe (ohne Bestellung): Verkaufspreis je Stück zum Buchungszeitpunkt.</summary>
+    public decimal? UnitPrice { get; set; }
     public decimal? UnitCost { get; set; }
 }
 
@@ -215,4 +217,58 @@ public class AuditEntry
     public int? Quantity { get; set; }
     public decimal? Amount { get; set; }
     public string? Details { get; set; }
+}
+
+/// <summary>
+/// Charge: eine Einbuchung mit eigenem Einkaufspreis. Verkäufe und Ausbuchungen verbrauchen die
+/// Chargen nach dem FIFO-Prinzip (älteste zuerst). Summe Remaining = Artikelbestand (sofern nicht negativ).
+/// </summary>
+public class StockBatch
+{
+    public int Id { get; set; }
+    public int ArticleId { get; set; }
+    public DateTime ReceivedAt { get; set; } = DateTime.UtcNow;
+    public int Quantity { get; set; }
+    public int Remaining { get; set; }
+    /// <summary>Einkaufspreis je Stück; null = unbekannt (dann gilt der hinterlegte Einkaufspreis des Artikels).</summary>
+    public decimal? UnitCost { get; set; }
+    /// <summary>z. B. „2 × Kasten à 20 Stück für 31,98 €“.</summary>
+    public string? Note { get; set; }
+    public string Actor { get; set; } = "";
+}
+
+/// <summary>Bewertung eines Artikels durch einen Käufer (eine je Nutzer und Artikel, änderbar).</summary>
+public class Rating
+{
+    public int Id { get; set; }
+    public int ArticleId { get; set; }
+    public int UserId { get; set; }
+    public User? User { get; set; }
+    public int Stars { get; set; }
+    public string? Comment { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>Produktwunsch eines Kunden; andere können ihn liken.</summary>
+public class Wish
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public User? User { get; set; }
+    public string Name { get; set; } = "";
+    public string? Note { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    /// <summary>Vom Admin als umgesetzt markiert (Artikel ist im Sortiment).</summary>
+    public bool IsDone { get; set; }
+    public DateTime? DoneAt { get; set; }
+    public string? DoneBy { get; set; }
+    public List<WishLike> Likes { get; set; } = new();
+}
+
+public class WishLike
+{
+    public int WishId { get; set; }
+    public int UserId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

@@ -88,6 +88,11 @@ Console.WriteLine("\n--- Migration ---");
 var oldPath = Path.Combine(Path.GetTempPath(), $"kiosk-migr-{Guid.NewGuid():N}.db");
 var oldFactory = new KioskDbContextFactory(DatabaseBootstrapper.BuildOptions(oldPath));
 await using (var db = oldFactory.CreateDbContext()) await DatabaseBootstrapper.InitializeAsync(db, passwords);
+{
+    var oldArticles = new ArticleService(oldFactory);
+    await oldArticles.CreateAsync(new ArticleInput("Altbestand", (await oldArticles.GetCategoriesAsync())[0].Id, 1m, 0, 7), "admin");
+}
+SqliteConnection.ClearAllPools();
 await using (var con = new SqliteConnection($"Data Source={oldPath}"))
 {
     // Zustand vor Paket 1 nachstellen: Spalten fehlen, Version 0
@@ -100,6 +105,8 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
         ALTER TABLE StockMovements DROP COLUMN UnitCost; DROP TABLE PurchasePriceHistory; DROP TABLE Favorites;
         DROP TABLE SupplierPayables; DROP TABLE SupplierRequests;
         ALTER TABLE Users DROP COLUMN IsOwner; ALTER TABLE Users DROP COLUMN IsSupplier;
+        DROP TABLE StockBatches; DROP TABLE Ratings; ALTER TABLE StockMovements DROP COLUMN UnitPrice;
+        DROP TABLE WishLikes; DROP TABLE Wishes;
         PRAGMA user_version = 0;
         """;
     await cmd.ExecuteNonQueryAsync();
@@ -134,6 +141,14 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
              + (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('SupplierRequests','SupplierPayables'))
         """;
     Check("Migration: Lieferanten-Spalten und -Tabellen vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 5);
+    cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('StockBatches','Ratings')";
+    Check("Migration: Chargen- und Bewertungstabellen vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 2);
+    cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('StockMovements') WHERE name = 'UnitPrice'";
+    Check("Migration: Verkaufspreis bei Lagerbewegungen vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 1);
+    cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('Wishes','WishLikes')";
+    Check("Migration: Wunschliste vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 2);
+    cmd.CommandText = "SELECT COALESCE(SUM(Remaining), 0) FROM StockBatches";
+    Check("Migration: vorhandener Bestand wird zur ersten Charge (7 Stück)", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 7);
     cmd.CommandText = "SELECT COUNT(*) FROM Users WHERE IsOwner = 1 AND Role = 1";
     Check("Migration: bestehender Admin wird Inhaber", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 1);
     cmd.CommandText = "PRAGMA user_version";
@@ -268,7 +283,7 @@ var favs = new FavoriteService(repFactory);
 var rCat = (await rArticles.GetCategoriesAsync())[0].Id;
 
 Check("Einkaufspreis negativ wird abgelehnt", !(await rArticles.CreateAsync(new ArticleInput("X", rCat, 1m, 0, 0, -1m), "admin")).Ok);
-var chips = (await rArticles.CreateAsync(new ArticleInput("Chips", rCat, 2.00m, 0, 20, 1.20m), "admin")).Value!;
+var chips = (await rArticles.CreateAsync(new ArticleInput("Chips", rCat, 2.00m, 0, 3, 1.20m), "admin")).Value!;
 var gum = (await rArticles.CreateAsync(new ArticleInput("Kaugummi", rCat, 1.00m, 0, 10), "admin")).Value!;
 var cleo = (await rUsers.CreateCustomerAsync("cleo", "Cleo", "admin")).Value!.User.Id;
 var dana = (await rUsers.CreateCustomerAsync("dana", "Dana", "admin")).Value!.User.Id;
@@ -278,6 +293,8 @@ Check("Bestellposition merkt sich den Einkaufspreis", r1.Items[0].UnitCost == 1.
 Check("Einkaufspreis ändern",
     (await rArticles.UpdateAsync(chips.Id, new ArticleInput("Chips", rCat, 2.00m, 0, 0, 1.50m), "admin")).Ok);
 Check("Einkaufspreis-Historie hat 2 Einträge", (await rArticles.GetPurchaseHistoryAsync(chips.Id)).Count == 2);
+// Neue Charge zum neuen Einkaufspreis (seit Paket 5 zählt der Preis der tatsächlich verkauften Charge)
+await rStock.BookAsync(chips.Id, MovementType.Wareneingang, 17, "Nachlieferung", "admin");
 Check("Angebot unter Einkaufspreis ist erlaubt", (await rArticles.SetSaleAsync(chips.Id, 1.40m, true, null, null, "admin")).Ok);
 await rOrders.PlaceOrderAsync(cleo, new[] { new CartLine(chips.Id, 2) });                          // 2,80 / EK 3,00
 await rOrders.PlaceOrderAsync(dana, new[] { new CartLine(gum.Id, 1) });                            // 1,00 ohne EK
@@ -300,6 +317,16 @@ var chipsRow = rep.Articles.First(a => a.ArticleId == chips.Id);
 Check("Auswertung je Artikel: Chips 5 Stück, Rohgewinn 2,20", chipsRow.Quantity == 5 && chipsRow.GrossProfit == 2.20m && chipsRow.WriteOff == 3.00m);
 Check("Auswertung: Verlauf ergibt dieselbe Summe", rep.Buckets.Sum(b => b.Revenue) == rep.Revenue);
 Check("Bestseller: Chips vor Kaugummi", (await reports.GetBestsellerIdsAsync()).FirstOrDefault() == chips.Id);
+Check("Bestseller: höchstens 5, nur aus dem laufenden Monat",
+    (await reports.GetBestsellerIdsAsync()).Count <= 5 && (await reports.GetBestsellerIdsAsync(utcNow: DateTime.UtcNow.AddMonths(1).AddDays(5))).Count == 0);
+await rStock.BookAsync(chips.Id, MovementType.Verkauf, 2, "bar verkauft", "admin");             // 2 × 1,40 (Angebot), EK 1,50
+var rep2 = await reports.GetProfitReportAsync(DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1));
+Check("Manueller Lager-Verkauf zählt: Umsatz 12,60, 8 Stück, davon 2 manuell, weiter 3 Bestellungen",
+    rep2.Revenue == 12.60m && rep2.ItemsSold == 8 && rep2.ManualSales == 2 && rep2.Orders == 3);
+Check("… Wareneinsatz 9,60 und Verlust unter EK 0,40", rep2.Cost == 9.60m && rep2.LossBelowCost == 0.40m);
+Check("… im Artikel und im Verlauf enthalten, kein alter Hinweis mehr",
+    rep2.Articles.First(a => a.ArticleId == chips.Id).Quantity == 7 && rep2.Buckets.Sum(b => b.Revenue) == rep2.Revenue
+    && !rep2.Notes.Any(n => n.Contains("nicht im Umsatz")));
 
 Check("Favorit setzen", await favs.SetAsync(cleo, gum.Id, true) && await favs.SetAsync(cleo, gum.Id, true));
 Check("Favoriten gelten nur für den eigenen Nutzer",
@@ -410,12 +437,145 @@ foreach (var f in new[] { supPath, supPath + "-wal", supPath + "-shm" })
     try { File.Delete(f); } catch { /* egal */ }
 
 // =====================================================================
+// Paket 5: Chargen (FIFO), Gebinde und Bewertungen (eigene Datenbank)
+// =====================================================================
+Console.WriteLine("\n--- Chargen und Bewertungen ---");
+var fDir = Path.Combine(Path.GetTempPath(), $"kiosk-fifo-{Guid.NewGuid():N}");
+Directory.CreateDirectory(fDir);
+var fPath = Path.Combine(fDir, "kiosk.db");
+var fFactory = new KioskDbContextFactory(DatabaseBootstrapper.BuildOptions(fPath));
+await using (var db = fFactory.CreateDbContext()) await DatabaseBootstrapper.InitializeAsync(db, passwords);
+var fArticles = new ArticleService(fFactory);
+var fStock = new StockService(fFactory, options);
+var fOrders = new OrderService(fFactory, options);
+var fUsers = new UserService(fFactory, passwords);
+var fRatings = new RatingService(fFactory);
+var fCat = (await fArticles.GetCategoriesAsync())[0].Id;
+async Task<int> BatchSum(int id) => (await fStock.GetBatchesAsync(id)).Sum(b => b.Remaining);
+async Task<int> StockOf(int id) => (await fArticles.ListAsync()).Single(a => a.Id == id).Stock;
+
+var cola = (await fArticles.CreateAsync(new ArticleInput("Cola", fCat, 1.50m, 0, 10, 0.80m), "admin")).Value!;
+Check("Charge: Anfangsbestand wird erste Charge (10 × 0,80)",
+    (await fStock.GetBatchesAsync(cola.Id)) is [{ Remaining: 10, UnitCost: 0.80m }]);
+var rec = await fStock.BookAsync(cola.Id, MovementType.Wareneingang, 10, "Lieferung 2", "admin", 0.95m);
+Check("Charge: Wareneingang mit neuem Preis 0,95", rec.Ok && (await fStock.GetBatchesAsync(cola.Id)).Count == 2);
+Check("… Einkaufspreis des Artikels jetzt 0,95 (mit Historie)",
+    (await fArticles.ListAsync()).Single(a => a.Id == cola.Id).PurchasePrice == 0.95m
+    && (await fArticles.GetPurchaseHistoryAsync(cola.Id)).Count == 2);
+var fifoBuyer = (await fUsers.CreateCustomerAsync("fifo", "Fifo", "admin")).Value!.User.Id;
+var fo1 = (await fOrders.PlaceOrderAsync(fifoBuyer, new[] { new CartLine(cola.Id, 12) })).Value!;
+Check("FIFO: 12 Stück = 10 × 0,80 + 2 × 0,95 → Ø 0,83 je Stück", fo1.Items[0].UnitCost == 0.83m);
+Check("FIFO: alte Charge leer, neue hat noch 8",
+    (await fStock.GetBatchesAsync(cola.Id)) is [{ Remaining: 8, UnitCost: 0.95m }]);
+var fo2 = (await fOrders.PlaceOrderAsync(fifoBuyer, new[] { new CartLine(cola.Id, 3) })).Value!;
+Check("FIFO: nächste Bestellung kostet 0,95 je Stück", fo2.Items[0].UnitCost == 0.95m);
+Check("Storno legt die Ware als Charge zurück",
+    (await fOrders.UpdateStatusAsync(fo2.Id, OrderStatus.Storniert, "admin")).Ok && await BatchSum(cola.Id) == 8);
+await fStock.BookAsync(cola.Id, MovementType.Schwund, 1, "Bruch", "admin");
+var lastMove = (await fStock.GetMovementsAsync(cola.Id)).First();
+Check("Schwund wird mit dem Chargenpreis bewertet (0,95)", lastMove.UnitCost == 0.95m && lastMove.Quantity == -1);
+Check("Chargen-Summe = Bestand (7)", await BatchSum(cola.Id) == 7 && await StockOf(cola.Id) == 7);
+
+var pack = StockService.FromPacks(2, 20, 31.98m, "Kasten");
+Check("Kasten: 2 × 20 für 31,98 € = 40 Stück à 0,80 €", pack.Ok && pack.Value.Quantity == 40 && pack.Value.UnitCost == 0.80m);
+var riegel = StockService.FromPacks(1, 24, 9.60m, "Packung");
+Check("Packung: 24 Riegel für 9,60 € = 0,40 € je Riegel", riegel.Ok && riegel.Value.UnitCost == 0.40m);
+Check("Gebinde: ungültige Angaben abgelehnt",
+    !StockService.FromPacks(0, 20, 10m, null).Ok && !StockService.FromPacks(1, 0, 10m, null).Ok && !StockService.FromPacks(1, 5, -1m, null).Ok);
+var packBook = await fStock.BookAsync(cola.Id, MovementType.Wareneingang, pack.Value.Quantity, null, "admin", pack.Value.UnitCost, pack.Value.Note);
+Check("Kasten einbuchen: Bestand 47, Charge mit Gebinde-Info",
+    packBook.Ok && await StockOf(cola.Id) == 47 && (await fStock.GetBatchesAsync(cola.Id)).Any(b => b.Note!.Contains("Kasten") && b.Remaining == 40));
+var kastenBatch = (await fStock.GetBatchesAsync(cola.Id)).First(b => b.Note!.Contains("Kasten"));
+var corr = await fStock.CorrectBatchCostAsync(kastenBatch.Id, 0.85m, "admin");
+Check("Charge korrigieren: 0,80 → 0,85", corr.Ok && corr.Value.AlreadySold == 0
+    && (await fStock.GetBatchesAsync(cola.Id)).Single(b => b.Id == kastenBatch.Id).UnitCost == 0.85m);
+Check("… neueste Charge: hinterlegter Einkaufspreis und Lagerbewegung mitkorrigiert",
+    (await fArticles.ListAsync()).Single(a => a.Id == cola.Id).PurchasePrice == 0.85m
+    && (await fStock.GetMovementsAsync(cola.Id)).First(m => m.Quantity == 40).UnitCost == 0.85m);
+Check("Charge korrigieren: unverändert oder negativ abgelehnt",
+    !(await fStock.CorrectBatchCostAsync(kastenBatch.Id, 0.85m, "admin")).Ok && !(await fStock.CorrectBatchCostAsync(kastenBatch.Id, -1m, "admin")).Ok);
+Check("Negativer Einkaufspreis wird abgelehnt", !(await fStock.BookAsync(cola.Id, MovementType.Wareneingang, 1, null, "admin", -1m)).Ok);
+var inv = await fStock.BookAsync(cola.Id, MovementType.Inventurkorrektur, -5, "Inventur", "admin");
+Check("Inventur minus verbraucht Chargen (Summe = Bestand 42)", inv.Ok && await BatchSum(cola.Id) == 42 && await StockOf(cola.Id) == 42);
+
+// Bewertungen
+var rater = (await fUsers.CreateCustomerAsync("rita", "Rita", "admin")).Value!.User.Id;
+Check("Bewertung: ohne Kauf nicht möglich", !(await fRatings.RateAsync(rater, cola.Id, 5, null)).Ok);
+await fOrders.PlaceOrderAsync(rater, new[] { new CartLine(cola.Id, 1) });
+Check("Bewertung: 6 Sterne abgelehnt", !(await fRatings.RateAsync(rater, cola.Id, 6, null)).Ok);
+Check("Bewertung: zu langer Kommentar abgelehnt", !(await fRatings.RateAsync(rater, cola.Id, 4, new string('x', 301))).Ok);
+Check("Bewertung nach Kauf: 4 Sterne mit Kommentar", (await fRatings.RateAsync(rater, cola.Id, 4, "  lecker  ")).Ok);
+Check("Bewertung ändern statt doppelt", (await fRatings.RateAsync(rater, cola.Id, 5, null)).Ok
+    && (await fRatings.GetForArticleAsync(cola.Id)) is [{ Stars: 5, Comment: null }]);
+var sven = (await fUsers.CreateCustomerAsync("sven", "Sven", "admin")).Value!.User.Id;
+var svenOrder = (await fOrders.PlaceOrderAsync(sven, new[] { new CartLine(cola.Id, 1) })).Value!;
+await fOrders.UpdateStatusAsync(svenOrder.Id, OrderStatus.Storniert, "admin");
+Check("Bewertung: stornierter Kauf zählt nicht", !(await fRatings.RateAsync(sven, cola.Id, 1, null)).Ok);
+Check("Zweiter Käufer bewertet mit 1 Stern", (await fRatings.RateAsync(fifoBuyer, cola.Id, 1, "zu warm")).Ok);
+var sum1 = (await fRatings.GetSummariesAsync())[cola.Id];
+Check("Übersicht: Ø 3,0 aus 2 Bewertungen, zuletzt Fifo",
+    sum1.Count == 2 && sum1.Average == 3.0 && sum1.Latest!.UserId == fifoBuyer && sum1.Latest.User?.Username == "fifo");
+var rid = (await fRatings.GetForArticleAsync(cola.Id)).First(r => r.UserId == rater).Id;
+Check("Admin löscht Bewertung", (await fRatings.DeleteAsync(rid, "admin")).Ok
+    && (await fRatings.GetForArticleAsync(cola.Id)).All(r => r.UserId != rater));
+Check("Eigene Bewertung löschen", (await fRatings.RateAsync(rater, cola.Id, 3, null)).Ok
+    && (await fRatings.DeleteOwnAsync(rater, cola.Id)).Ok && !await fRatings.HasRatedAsync(rater));
+// Wünsche
+var fWishes = new WishService(fFactory);
+var w1 = await fWishes.CreateAsync(rater, "Club Mate", "die normale");
+Check("Wunsch eintragen", w1.Ok);
+Check("… gleicher Wunsch (andere Schreibweise) wird abgelehnt", !(await fWishes.CreateAsync(fifoBuyer, "  club   MATE ", null)).Ok);
+Check("… leerer oder zu langer Wunsch abgelehnt",
+    !(await fWishes.CreateAsync(rater, " ", null)).Ok && !(await fWishes.CreateAsync(rater, new string('x', 81), null)).Ok);
+Check("Eigenen Wunsch nicht liken", !(await fWishes.LikeAsync(rater, w1.Value!.Id, true)).Ok);
+var lk = await fWishes.LikeAsync(fifoBuyer, w1.Value.Id, true);
+Check("Fremden Wunsch liken (doppelt zählt einmal)", lk.Ok && (await fWishes.LikeAsync(fifoBuyer, w1.Value.Id, true)).Value == 1);
+var w2 = await fWishes.CreateAsync(fifoBuyer, "Haribo", null);
+var wl = await fWishes.ListAsync(fifoBuyer);
+Check("Liste: meiste Likes zuerst, mit „von mir geliked“",
+    wl[0].Wish.Id == w1.Value.Id && wl[0].Likes == 1 && wl[0].LikedByMe && wl[0].Wish.User?.Username == "rita" && !wl[1].LikedByMe);
+Check("Like zurücknehmen", (await fWishes.LikeAsync(fifoBuyer, w1.Value.Id, false)).Value == 0);
+for (var i = 0; i < 4; i++) await fWishes.CreateAsync(rater, $"Wunsch {i}", null);
+Check("Höchstens 5 offene Wünsche je Person", !(await fWishes.CreateAsync(rater, "Wunsch 6", null)).Ok);
+Check("Fremden Wunsch nicht löschen (ohne Admin)", !(await fWishes.DeleteAsync(rater, false, w2.Value!.Id, "rita")).Ok);
+Check("Admin markiert als erfüllt; dann kein Like mehr",
+    (await fWishes.SetDoneAsync(w1.Value.Id, true, "admin")).Ok && !(await fWishes.LikeAsync(fifoBuyer, w1.Value.Id, true)).Ok);
+Check("Eigenen Wunsch löschen", (await fWishes.DeleteAsync(fifoBuyer, false, w2.Value.Id, "fifo")).Ok
+    && (await fWishes.ListAsync(rater)).All(v => v.Wish.Id != w2.Value.Id));
+
+// Tägliche Sicherung
+var bDir = DailyBackup.BackupFolder(fPath);
+Directory.CreateDirectory(bDir);
+File.WriteAllText(Path.Combine(bDir, "taeglich-20200101.db"), "alt");
+File.WriteAllText(Path.Combine(bDir, "vor-update-v4-20200101-120000.db"), "update");
+var today = new DateTime(2026, 12, 2);
+var made = await DailyBackup.RunAsync(fPath, today);
+Check("Tägliche Sicherung angelegt", made is not null && File.Exists(made) && new FileInfo(made).Length > 0);
+Check("… pro Tag nur eine Sicherung", await DailyBackup.RunAsync(fPath, today) is null);
+Check("… älter als 14 Tage gelöscht, Update-Sicherungen bleiben",
+    !File.Exists(Path.Combine(bDir, "taeglich-20200101.db")) && File.Exists(Path.Combine(bDir, "vor-update-v4-20200101-120000.db")));
+await DailyBackup.RunAsync(fPath, today.AddDays(13));
+Check("… 14 Tage später ist die erste noch da", File.Exists(made!));
+await DailyBackup.RunAsync(fPath, today.AddDays(14));
+Check("… danach wird sie gelöscht", !File.Exists(made!));
+await using (var bcon = new SqliteConnection($"Data Source={Path.Combine(bDir, "taeglich-20261216.db")};Pooling=False"))
+{
+    await bcon.OpenAsync();
+    await using var bcmd = bcon.CreateCommand();
+    bcmd.CommandText = "SELECT COUNT(*) FROM Articles";
+    Check("Sicherung ist eine lesbare Datenbank", Convert.ToInt32(await bcmd.ExecuteScalarAsync()) >= 1);
+}
+SqliteConnection.ClearAllPools();
+try { Directory.Delete(fDir, true); } catch { /* egal */ }
+
+// =====================================================================
 // Paket 1: Rechte und Upload über echte HTTP-Aufrufe
 // =====================================================================
 Console.WriteLine("\n--- Rechte und Upload (HTTP) ---");
-var avatarDir = Path.Combine(Path.GetTempPath(), $"kiosk-av-{Guid.NewGuid():N}");
+var webDataDir = Path.Combine(Path.GetTempPath(), $"kiosk-web-{Guid.NewGuid():N}");
+var avatarDir = Path.Combine(webDataDir, "avatars");
 await using (var host = new KioskWebHost(articles, orders, users, stock, new AuditService(factory), new AvatarStore(avatarDir), new DebtService(factory),
-    new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock)))
+    new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock), new RatingService(factory), new WishService(factory)))
 {
     var started = await host.StartAsync(new ServerSettings { Port = 5199, LanAccess = false });
     Check("Testserver startet auf Port 5199" + (started.Ok ? "" : $" ({started.Error})"), started.Ok);
@@ -537,6 +697,14 @@ await using (var host = new KioskWebHost(articles, orders, users, stock, new Aud
         var ver = await guest.GetFromJsonAsync<JsonElement>("/api/version");
         var verText = ver.GetProperty("version").GetString();
         Check($"Version ohne Login abrufbar ({verText})", !string.IsNullOrWhiteSpace(verText) && !verText.Contains('+'));
+        var startPage = await guest.GetAsync("/");
+        var startHtml = await startPage.Content.ReadAsStringAsync();
+        Check("Startseite: Skripte mit Versionsnummer, nicht zwischengespeichert",
+            startPage.IsSuccessStatusCode && startHtml.Contains($"app.js?v={Uri.EscapeDataString(verText!)}")
+            && startHtml.Contains("app.css?v=") && startPage.Headers.CacheControl?.NoStore == true);
+        var appJs = await guest.GetAsync("/app.js?v=x");
+        Check("Skripte: Browser fragt nach Update immer nach (no-cache)",
+            appJs.IsSuccessStatusCode && appJs.Headers.CacheControl?.NoCache == true);
         var meAdmin = await admin.GetFromJsonAsync<JsonElement>("/api/me");
         Check("Profil: Admin ist Inhaber", meAdmin.GetProperty("isOwner").GetBoolean());
         Check("Rechte: Kunde ohne Freischaltung bekommt 403 im Lieferanten-Bereich",
@@ -584,12 +752,86 @@ await using (var host = new KioskWebHost(articles, orders, users, stock, new Aud
             (await admin.PostAsJsonAsync($"/api/admin/customers/{carlNew.User.Id}/admin", new { value = false })).IsSuccessStatusCode);
         Check("… Carl verliert sofort den Admin-Zugang", !(await carl.GetAsync("/api/admin/customers")).IsSuccessStatusCode);
 
+        // ---------- Paket 5 über HTTP: Bewertungen, Profilbild-Freigabe, Gebinde, Datenschutz ----------
+        var clubMate = (await customer.GetFromJsonAsync<JsonElement>("/api/articles")).EnumerateArray()
+            .First(a => a.GetProperty("name").GetString() == "Club Mate").GetProperty("id").GetInt32();
+        Check("Bewertung über HTTP ohne Kauf abgelehnt",
+            (await customer.PostAsJsonAsync($"/api/articles/{clubMate}/rating", new { stars = 5 })).StatusCode == HttpStatusCode.BadRequest);
+        var buy = await customer.PostAsJsonAsync("/api/orders", new { lines = new[] { new { articleId = clubMate, quantity = 1 } } });
+        Check("Anna kauft Club Mate", buy.IsSuccessStatusCode);
+        var mine = await customer.GetFromJsonAsync<JsonElement>("/api/ratings/mine");
+        Check("… Club Mate ist jetzt bewertbar", mine.GetProperty("ratable").EnumerateArray().Any(x => x.GetInt32() == clubMate));
+        await Upload(customer, MakeImage(300, 300, SKEncodedImageFormat.Png), "ich.png", "image/png");
+        var doraNew = (await users.CreateCustomerAsync("dora", "Dora", "admin")).Value!;
+        await users.ChangePasswordAsync(doraNew.User.Id, doraNew.InitialPassword, "Dora-Test-12345");
+        using var dora = Client();
+        await dora.PostAsJsonAsync("/api/login", new { username = "dora", password = "Dora-Test-12345" });
+        Check("Profilbild: ohne Bewertung für andere nicht sichtbar",
+            (await dora.GetAsync($"/api/users/{userId}/avatar")).StatusCode == HttpStatusCode.NotFound);
+        Check("Anna bewertet Club Mate mit 4 Sternen",
+            (await customer.PostAsJsonAsync($"/api/articles/{clubMate}/rating", new { stars = 4, comment = "Gut gekühlt" })).IsSuccessStatusCode);
+        Check("Profilbild: nach Bewertung für andere sichtbar", (await dora.GetAsync($"/api/users/{userId}/avatar")).IsSuccessStatusCode);
+        var shopCm = (await dora.GetFromJsonAsync<JsonElement>("/api/articles")).EnumerateArray()
+            .First(a => a.GetProperty("id").GetInt32() == clubMate);
+        Check("Shop zeigt Ø 4,0, 1 Bewertung, zuletzt Anna mit Bild",
+            shopCm.GetProperty("ratingAvg").GetDouble() == 4.0 && shopCm.GetProperty("ratingCount").GetInt32() == 1
+            && shopCm.GetProperty("lastRater").GetProperty("userId").GetInt32() == userId
+            && shopCm.GetProperty("lastRater").GetProperty("avatarVersion").ValueKind == JsonValueKind.String);
+        var detail = await dora.GetFromJsonAsync<JsonElement>($"/api/articles/{clubMate}/ratings");
+        Check("Bewertungsliste mit Kommentar; Dora darf (noch) nicht bewerten",
+            detail.GetProperty("ratings")[0].GetProperty("comment").GetString() == "Gut gekühlt" && !detail.GetProperty("canRate").GetBoolean());
+        var ratingId = detail.GetProperty("ratings")[0].GetProperty("id").GetInt32();
+        Check("Rechte: Kunde kann fremde Bewertung nicht löschen",
+            (await dora.PostAsync($"/api/admin/ratings/{ratingId}/delete", null)).StatusCode == HttpStatusCode.Forbidden);
+
+        var packRes = await admin.PostAsJsonAsync("/api/admin/stock",
+            new { articleId = clubMate, type = 0, quantity = 0, packs = 2, perPack = 20, packTotal = 31.98m, packName = "Kasten" });
+        var packJson = await packRes.Content.ReadFromJsonAsync<JsonElement>();
+        Check("Kasten über HTTP einbuchen: 40 Stück à 0,80",
+            packRes.IsSuccessStatusCode && packJson.GetProperty("quantity").GetInt32() == 40 && packJson.GetProperty("unitCost").GetDecimal() == 0.80m);
+        var batches = await admin.GetFromJsonAsync<JsonElement>($"/api/admin/articles/{clubMate}/batches");
+        Check("Chargen-Liste zeigt die Kasten-Charge", batches.EnumerateArray().Any(b => b.GetProperty("remaining").GetInt32() == 40
+            && b.GetProperty("unitCost").GetDecimal() == 0.80m));
+        Check("Rechte: Kunde sieht keine Chargen",
+            (await customer.GetAsync($"/api/admin/articles/{clubMate}/batches")).StatusCode == HttpStatusCode.Forbidden);
+
+        var wishRes = await customer.PostAsJsonAsync("/api/wishes", new { name = "Mate Eistee", note = "Pfirsich" });
+        var wishId = (await wishRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        Check("Wunsch über HTTP eintragen", wishRes.IsSuccessStatusCode);
+        Check("Eigenen Wunsch über HTTP nicht liken",
+            (await customer.PostAsJsonAsync($"/api/wishes/{wishId}/like", new { value = true })).StatusCode == HttpStatusCode.BadRequest);
+        var likeRes = await dora.PostAsJsonAsync($"/api/wishes/{wishId}/like", new { value = true });
+        Check("Dora liked den Wunsch", likeRes.IsSuccessStatusCode
+            && (await likeRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("likes").GetInt32() == 1);
+        var wl2 = (await dora.GetFromJsonAsync<JsonElement>("/api/wishes")).EnumerateArray().First(w => w.GetProperty("id").GetInt32() == wishId);
+        Check("Wunschliste zeigt Profil, Likes und „von mir geliked“",
+            wl2.GetProperty("userId").GetInt32() == userId && wl2.GetProperty("likes").GetInt32() == 1
+            && wl2.GetProperty("likedByMe").GetBoolean() && !wl2.GetProperty("isMine").GetBoolean());
+        Check("Rechte: Dora kann Annas Wunsch nicht löschen",
+            (await dora.PostAsync($"/api/wishes/{wishId}/delete", null)).StatusCode == HttpStatusCode.Forbidden);
+        Check("Rechte: Kunde kann nicht als erfüllt markieren",
+            (await dora.PostAsJsonAsync($"/api/admin/wishes/{wishId}/done", new { value = true })).StatusCode == HttpStatusCode.Forbidden);
+        Check("Admin markiert Wunsch als erfüllt",
+            (await admin.PostAsJsonAsync($"/api/admin/wishes/{wishId}/done", new { value = true })).IsSuccessStatusCode);
+
+        var priv = await guest.GetFromJsonAsync<JsonElement>("/api/privacy");
+        Check("Datenschutz ohne Login lesbar (Vorlage)",
+            priv.GetProperty("isTemplate").GetBoolean() && priv.GetProperty("text").GetString()!.Contains("Datenschutzerklärung"));
+        Check("Rechte: Kunde kann Datenschutz nicht ändern",
+            (await customer.PostAsJsonAsync("/api/admin/privacy", new { text = new string('x', 50) })).StatusCode == HttpStatusCode.Forbidden);
+        Check("Inhaber speichert eigene Datenschutzerklärung",
+            (await admin.PostAsJsonAsync("/api/admin/privacy", new { text = "# Datenschutz\n\nVerantwortlich: Test Kiosk, test@example.org" })).IsSuccessStatusCode
+            && (await guest.GetFromJsonAsync<JsonElement>("/api/privacy")).GetProperty("text").GetString()!.Contains("test@example.org"));
+        Check("Vorlage wiederherstellen",
+            (await admin.PostAsync("/api/admin/privacy/reset", null)).IsSuccessStatusCode
+            && (await guest.GetFromJsonAsync<JsonElement>("/api/privacy")).GetProperty("isTemplate").GetBoolean());
+
         await users.SetLockedAsync(userId, true, "test");
         Check("Gesperrter Kunde verliert sofort den Zugang", (await customer.GetAsync("/api/me")).StatusCode == HttpStatusCode.Unauthorized);
         await host.StopAsync();
     }
 }
-try { Directory.Delete(avatarDir, true); } catch { /* egal */ }
+try { Directory.Delete(webDataDir, true); } catch { /* egal */ }
 
 SqliteConnection.ClearAllPools();
 try { File.Delete(path); } catch { /* egal */ }

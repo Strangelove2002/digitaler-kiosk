@@ -42,7 +42,7 @@ internal static class ReportEndpoints
         toUtc = DateTime.SpecifyKind(r.ToUtc, DateTimeKind.Utc),
         granularity = r.Granularity.ToString().ToLowerInvariant(),
         r.Revenue, r.Cost, r.GrossProfit, r.MarginPercent, r.DiscountGiven, r.LossBelowCost, r.WriteOff, r.NetResult,
-        r.Orders, r.ItemsSold, r.ItemsWithoutCost, r.RevenueWithoutCost,
+        r.Orders, r.ItemsSold, r.ItemsWithoutCost, r.RevenueWithoutCost, r.ManualSales,
         articles = r.Articles, calculation = r.Calculation,
         buckets = r.Buckets.Select(b => new { start = b.StartLocal.ToString("yyyy-MM-dd"), b.Label, b.Revenue, b.Cost, b.GrossProfit, b.Orders }),
         r.Notes
@@ -75,6 +75,7 @@ internal static class ReportEndpoints
                 new object?[] { "Ergebnis (EUR)", r.NetResult },
                 new object?[] { "Bestellungen", r.Orders },
                 new object?[] { "Verkaufte Stück", r.ItemsSold },
+                new object?[] { "davon manuell im Lager verkauft", r.ManualSales },
                 Array.Empty<object?>(),
                 new object?[] { "Artikel", "Kategorie", "Stück", "Umsatz", "Wareneinsatz", "Rohgewinn", "Marge (%)",
                     "Stück ohne EK", "Rabatte", "Verlust unter EK", "Abschreibung Stück", "Abschreibung (EUR)" }

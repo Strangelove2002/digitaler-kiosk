@@ -104,8 +104,10 @@ public class OrderService
                     "Bitte begleiche zuerst einen Teil deiner offenen Beträge.");
         }
 
-        foreach (var (a, qty, _) in moves)
+        foreach (var (a, qty, item) in moves)
         {
+            // Einkaufspreis aus den tatsächlich verbrauchten Chargen (älteste zuerst)
+            item.UnitCost = await Batches.ConsumeAsync(db, a, qty);
             a.Stock -= qty;
             a.Version++;
         }
@@ -148,6 +150,8 @@ public class OrderService
                 if (!articles.TryGetValue(item.ArticleId, out var a)) continue;
                 a.Stock += item.Quantity;
                 a.Version++;
+                // Zurückgenommene Ware wird wieder zur Charge mit dem damaligen Einkaufspreis und zuerst verkauft
+                Batches.Add(db, a, item.Quantity, item.UnitCost, $"Storno Bestellung #{order.Id}", actor, order.CreatedAt);
                 db.StockMovements.Add(new StockMovement
                 {
                     ArticleId = a.Id, Type = MovementType.Stornierung, Quantity = item.Quantity,
