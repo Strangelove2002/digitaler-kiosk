@@ -34,6 +34,7 @@ public class KioskDbContext : DbContext
     public DbSet<Post> Posts => Set<Post>();
     public DbSet<PostReaction> PostReactions => Set<PostReaction>();
     public DbSet<PongResult> PongResults => Set<PongResult>();
+    public DbSet<TabletDevice> TabletDevices => Set<TabletDevice>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -140,6 +141,13 @@ public class KioskDbContext : DbContext
             e.HasKey(x => new { x.PostId, x.UserId, x.Emoji });
             e.Property(x => x.Emoji).HasMaxLength(8);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<TabletDevice>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(60);
+            e.Property(x => x.TokenHash).HasMaxLength(64);
+            e.Property(x => x.CreatedBy).HasMaxLength(100);
+            e.HasIndex(x => x.TokenHash).IsUnique();
         });
         b.Entity<PongResult>(e =>
         {

@@ -321,3 +321,23 @@ Neuer Menüpunkt **„Social Hub“** (für alle) mit Neuigkeiten, Pinnwand, Umf
 - Die Admin-Seitenleiste ist in Gruppen eingeteilt: „Sortiment“, „Verkauf & Geld“ und „Menschen“, ganz unten „Einstellungen“.
 - Unter „Einstellungen“ liegen als Unterpunkte: Mein Konto, Social-Funktionen, Datenschutz und Protokoll.
 - „Treffpunkt“ heißt jetzt „Social Hub“.
+
+## Erweiterung Paket 7: Kiosk-Tablet und App
+
+**Kiosk-Tablet (Selbstbedienung am Kiosk)**
+- Auf einem Tablet oder alten Laptop am Kiosk `https://<deine-domain>/tablet` öffnen und einmalig mit Admin-Benutzername und Passwort einrichten.
+- Kund:innen legen im Kiosk unter Einstellungen → „Tablet-PIN“ eine 4–6-stellige PIN fest. Nur wer eine PIN hat, erscheint am Tablet.
+- Am Tablet: Namen antippen, PIN eingeben, Artikel antippen, „Jetzt buchen“. Gebucht wird wie eine normale Bestellung auf die offenen Zahlungen.
+- Sicherheit:
+  - Nach jeder Bestellung und nach 60 Sekunden ohne Eingabe wird automatisch abgemeldet.
+  - 5 falsche PINs sperren die PIN für 5 Minuten.
+  - Einfache PINs wie 1111 oder 1234 sind nicht erlaubt.
+- Verwaltung: Einstellungen → „📱 Tablets“ zeigt die eingerichteten Geräte, dort lassen sie sich entfernen. Unter „Benutzer“ kann ein Admin eine PIN löschen.
+
+**Als App installieren**
+- Der Kiosk lässt sich wie eine App auf den Startbildschirm legen, mit eigenem Symbol und ohne Browserleiste:
+  - Android/Chrome: Menü → „App installieren“
+  - iPhone: Teilen → „Zum Home-Bildschirm“
+  - PC: Symbol in der Adressleiste
+- Unter Einstellungen → „📲 Als App installieren“ steht die passende Anleitung, wo möglich mit Knopf.
+- Das Tablet lässt sich ebenso installieren und läuft dann im Vollbild. Ohne Verbindung erscheint eine Hinweisseite statt eines Fehlers.

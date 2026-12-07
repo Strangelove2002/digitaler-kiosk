@@ -249,6 +249,19 @@ public static class SchemaMigrator
                 CREATE INDEX IF NOT EXISTS "IX_PongResults_UserId" ON "PongResults" ("UserId");
                 """);
         }),
+        (9, "Kiosk-Tablet-Modus (PIN, Geräte)", async (c, tx) =>
+        {
+            await AddColumnAsync(c, tx, "Users", "PinHash", "TEXT NULL");
+            await AddColumnAsync(c, tx, "Users", "PinFailures", "INTEGER NOT NULL DEFAULT 0");
+            await AddColumnAsync(c, tx, "Users", "PinLockedUntil", "TEXT NULL");
+            await ExecAsync(c, tx, """
+                CREATE TABLE IF NOT EXISTS "TabletDevices" (
+                    "Id" INTEGER NOT NULL CONSTRAINT "PK_TabletDevices" PRIMARY KEY AUTOINCREMENT,
+                    "Name" TEXT NOT NULL, "TokenHash" TEXT NOT NULL, "CreatedBy" TEXT NOT NULL,
+                    "CreatedAt" TEXT NOT NULL, "LastSeenAt" TEXT NULL, "Revoked" INTEGER NOT NULL DEFAULT 0);
+                CREATE UNIQUE INDEX IF NOT EXISTS "IX_TabletDevices_TokenHash" ON "TabletDevices" ("TokenHash");
+                """);
+        }),
     };
 
     public static int LatestVersion => Steps[^1].Version;

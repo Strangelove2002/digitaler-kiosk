@@ -25,6 +25,10 @@ public class User
     /// <summary>Freiwillig: Abzeichen und Lieblingsprodukt auf dem Profil für andere sichtbar.</summary>
     public bool PublicProfile { get; set; }
     public int? FavoriteArticleId { get; set; }
+    /// <summary>PIN für den Kiosk-Tablet-Modus (gehasht). Null = am Tablet nicht verfügbar.</summary>
+    public string? PinHash { get; set; }
+    public int PinFailures { get; set; }
+    public DateTime? PinLockedUntil { get; set; }
     public List<Order> Orders { get; set; } = new();
 }
 

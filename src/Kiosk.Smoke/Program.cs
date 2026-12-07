@@ -111,6 +111,7 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
         DROP TABLE Polls; DROP TABLE PostReactions; DROP TABLE Posts; DROP TABLE PongResults;
         ALTER TABLE Users DROP COLUMN BirthMonth; ALTER TABLE Users DROP COLUMN BirthDay; ALTER TABLE Users DROP COLUMN PublicProfile;
         ALTER TABLE Orders DROP COLUMN GiftMessage;
+        DROP TABLE TabletDevices; ALTER TABLE Users DROP COLUMN PinHash; ALTER TABLE Users DROP COLUMN PinFailures;
         PRAGMA user_version = 0;
         """;
     await cmd.ExecuteNonQueryAsync();
@@ -158,6 +159,8 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
              + (SELECT COUNT(*) FROM pragma_table_info('Orders') WHERE name IN ('GiftToUserId','GiftMessage'))
         """;
     Check("Migration: Social Hub-Tabellen und -Spalten vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 15);
+    cmd.CommandText = "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE name = 'TabletDevices') + (SELECT COUNT(*) FROM pragma_table_info('Users') WHERE name IN ('PinHash','PinFailures','PinLockedUntil'))";
+    Check("Migration: Tablet-Tabelle und PIN-Spalten vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 4);
     cmd.CommandText = "SELECT COALESCE(SUM(Remaining), 0) FROM StockBatches";
     Check("Migration: vorhandener Bestand wird zur ersten Charge (7 Stück)", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 7);
     cmd.CommandText = "SELECT COUNT(*) FROM Users WHERE IsOwner = 1 AND Role = 1";
@@ -663,7 +666,7 @@ var webDataDir = Path.Combine(Path.GetTempPath(), $"kiosk-web-{Guid.NewGuid():N}
 var avatarDir = Path.Combine(webDataDir, "avatars");
 await using (var host = new KioskWebHost(articles, orders, users, stock, new AuditService(factory), new AvatarStore(avatarDir), new DebtService(factory),
     new ReportService(factory), new FavoriteService(factory), new SupplierService(factory, articles, stock), new RatingService(factory), new WishService(factory),
-    new CommunityService(factory, orders)))
+    new CommunityService(factory, orders), new TabletService(factory, passwords)))
 {
     var started = await host.StartAsync(new ServerSettings { Port = 5199, LanAccess = false });
     Check("Testserver startet auf Port 5199" + (started.Ok ? "" : $" ({started.Error})"), started.Ok);
@@ -970,6 +973,58 @@ await using (var host = new KioskWebHost(articles, orders, users, stock, new Aud
         var adminOrders = await admin.GetFromJsonAsync<JsonElement>("/api/admin/orders");
         Check("… Bestellungen beim Admin behalten den Benutzernamen",
             adminOrders.EnumerateArray().Any(o => o.GetProperty("username").GetString() == "anna" && o.GetProperty("customer").GetString() == "Anni Banani"));
+
+        // ---------- App (PWA) und Kiosk-Tablet ----------
+        var tabletPage = await guest.GetAsync("/tablet");
+        Check("Tablet-Seite mit Versionsnummer, App-Manifest und Service Worker erreichbar",
+            tabletPage.IsSuccessStatusCode && (await tabletPage.Content.ReadAsStringAsync()).Contains("tablet.js?v=")
+            && (await guest.GetAsync("/manifest.webmanifest")).IsSuccessStatusCode && (await guest.GetAsync("/sw.js")).IsSuccessStatusCode
+            && (await guest.GetAsync("/icon-512.png")).IsSuccessStatusCode
+            && (await guest.GetStringAsync("/")).Contains("manifest.webmanifest"));
+        Check("Tablet einrichten: nur mit Admin-Daten",
+            (await guest.PostAsJsonAsync("/api/tablet/pair", new { username = "dora", password = "Dora-Test-12345", name = "x" })).StatusCode == HttpStatusCode.Forbidden
+            && (await guest.PostAsJsonAsync("/api/tablet/pair", new { username = "admin", password = "falsch", name = "x" })).StatusCode == HttpStatusCode.Unauthorized);
+        var pair = await guest.PostAsJsonAsync("/api/tablet/pair", new { username = "admin", password = "Admin-Test-123", name = "Pausenraum" });
+        var tabletToken = (await pair.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        Check("Tablet eingerichtet", pair.IsSuccessStatusCode && tabletToken.Length > 30);
+        using var tablet = Client();
+        Check("Ohne Geräte-Token kein Zugriff", (await tablet.GetAsync("/api/tablet/people")).StatusCode == HttpStatusCode.Unauthorized);
+        tablet.DefaultRequestHeaders.Add("X-Tablet-Token", tabletToken);
+        Check("Tablet zeigt nur Personen mit PIN (Dora noch nicht)",
+            (await tablet.GetFromJsonAsync<JsonElement>("/api/tablet/people")).EnumerateArray().All(p => p.GetProperty("userId").GetInt32() != doraNew.User.Id));
+        Check("PIN: zu einfach oder falsches Passwort abgelehnt",
+            (await dora.PostAsJsonAsync("/api/settings/pin", new { pin = "1234", password = "Dora-Test-12345" })).StatusCode == HttpStatusCode.BadRequest
+            && (await dora.PostAsJsonAsync("/api/settings/pin", new { pin = "1111", password = "Dora-Test-12345" })).StatusCode == HttpStatusCode.BadRequest
+            && (await dora.PostAsJsonAsync("/api/settings/pin", new { pin = "2580", password = "falsch" })).StatusCode == HttpStatusCode.BadRequest);
+        Check("Dora legt PIN 2580 fest",
+            (await dora.PostAsJsonAsync("/api/settings/pin", new { pin = "2580", password = "Dora-Test-12345" })).IsSuccessStatusCode
+            && (await dora.GetFromJsonAsync<JsonElement>("/api/me")).GetProperty("hasPin").GetBoolean()
+            && (await tablet.GetFromJsonAsync<JsonElement>("/api/tablet/people")).EnumerateArray().Any(p => p.GetProperty("userId").GetInt32() == doraNew.User.Id));
+        Check("Falsche PIN abgelehnt",
+            (await tablet.PostAsJsonAsync("/api/tablet/login", new { userId = doraNew.User.Id, pin = "0000" })).StatusCode == HttpStatusCode.Unauthorized);
+        var tlogin = await tablet.PostAsJsonAsync("/api/tablet/login", new { userId = doraNew.User.Id, pin = "2580" });
+        var tsession = (await tlogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("session").GetString();
+        Check("Richtige PIN: angemeldet", tlogin.IsSuccessStatusCode && !string.IsNullOrEmpty(tsession));
+        var tcat = await tablet.GetFromJsonAsync<JsonElement>("/api/tablet/catalog");
+        Check("Tablet-Sortiment enthält Club Mate",
+            tcat.GetProperty("articles").EnumerateArray().Any(a => a.GetProperty("id").GetInt32() == clubMate));
+        var torder = await tablet.PostAsJsonAsync("/api/tablet/order", new { session = tsession, lines = new[] { new { articleId = clubMate, quantity = 2 } } });
+        Check("Bestellung am Tablet wird Dora gebucht", torder.IsSuccessStatusCode
+            && (await dora.GetFromJsonAsync<JsonElement>("/api/orders")).EnumerateArray().Any(o => o.GetProperty("items")[0].GetProperty("quantity").GetInt32() == 2));
+        Check("… danach automatisch abgemeldet",
+            (await tablet.PostAsJsonAsync("/api/tablet/order", new { session = tsession, lines = new[] { new { articleId = clubMate, quantity = 1 } } })).StatusCode == HttpStatusCode.Unauthorized);
+        for (var i = 0; i < 5; i++) await tablet.PostAsJsonAsync("/api/tablet/login", new { userId = doraNew.User.Id, pin = "9999" });
+        var locked = await tablet.PostAsJsonAsync("/api/tablet/login", new { userId = doraNew.User.Id, pin = "2580" });
+        Check("5 falsche PINs sperren die PIN", locked.StatusCode == HttpStatusCode.Unauthorized
+            && (await locked.Content.ReadAsStringAsync()).Contains("Zu viele"));
+        Check("Admin löscht Doras PIN → nicht mehr am Tablet",
+            (await admin.PostAsync($"/api/admin/customers/{doraNew.User.Id}/pin/remove", null)).IsSuccessStatusCode
+            && (await tablet.GetFromJsonAsync<JsonElement>("/api/tablet/people")).EnumerateArray().All(p => p.GetProperty("userId").GetInt32() != doraNew.User.Id));
+        var tabletId = (await admin.GetFromJsonAsync<JsonElement>("/api/admin/tablets")).EnumerateArray().First().GetProperty("id").GetInt32();
+        Check("Admin entfernt das Tablet → Token ungültig",
+            (await admin.PostAsync($"/api/admin/tablets/{tabletId}/revoke", null)).IsSuccessStatusCode
+            && (await tablet.GetAsync("/api/tablet/device")).StatusCode == HttpStatusCode.Unauthorized);
+        Check("Rechte: Kunde sieht keine Tablet-Geräte", (await dora.GetAsync("/api/admin/tablets")).StatusCode == HttpStatusCode.Forbidden);
 
         var priv = await guest.GetFromJsonAsync<JsonElement>("/api/privacy");
         Check("Datenschutz ohne Login lesbar (Vorlage)",

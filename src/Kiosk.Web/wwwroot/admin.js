@@ -11,7 +11,7 @@ const ADMIN_VIEWS = [
   ['--', 'Menschen'], ['a-customers', 'Benutzer'], ['catalog', 'Shop'], ['community', 'Social Hub'], ['wishes', 'Wünsche'],
   ['--', ''], ['settings', 'Einstellungen']
 ];
-const SETTINGS_TABS = [['account', '👤 Mein Konto'], ['a-social', '🧩 Social-Funktionen'], ['a-privacy', '🔒 Datenschutz'], ['a-audit', '📜 Protokoll']];
+const SETTINGS_TABS = [['account', '👤 Mein Konto'], ['a-social', '🧩 Social-Funktionen'], ['a-privacy', '🔒 Datenschutz'], ['a-tablets', '📱 Tablets'], ['a-audit', '📜 Protokoll']];
 
 /** Admin-Einstellungen: eigener Bereich mit Unterpunkten statt vieler Einträge in der Seitenleiste. */
 async function adminSettings() {
@@ -113,6 +113,7 @@ async function adminShow(view) {
   if (view === 'a-suppliers') return aSuppliers();
   if (view === 'a-social') return aSocial();
   if (view === 'a-privacy') return aPrivacy();
+  if (view === 'a-tablets') return aTablets();
 }
 
 // =====================================================================
@@ -574,6 +575,10 @@ async function aCustomers() {
             btn(u.isSupplier ? 'Kein Lieferant mehr' : 'Als Lieferant freischalten', () => setSupplier(u, !u.isSupplier)),
             canManage && !self && !u.isOwner && btn(u.isLocked ? 'Freigeben' : 'Sperren', () => toggleLock(u)),
             canManage && btn('Passwort zurücksetzen', () => resetPassword(u)),
+            u.hasPin && canManage && btn('Tablet-PIN löschen', async () => {
+              if (!window.confirm(`Tablet-PIN von ${u.displayName || u.username} löschen?`)) return;
+              try { await api(`/admin/customers/${u.id}/pin/remove`, 'POST'); toast('PIN gelöscht.'); aCustomers(); } catch (e) { report(e); }
+            }),
             btn('Offene Zahlungen', () => openDebtsFor(u.id)))));
       })));
   user.focus();
@@ -1543,4 +1548,36 @@ async function aPrivacy() {
     h('div', { class: 'headrow' }, h('h2', {}, 'Datenschutzerklärung')),
     h('p', { class: 'hint' }, 'Ändern kann die Datenschutzerklärung nur der Inhaber.'),
     h('section', { class: 'panel' }, privacyContent(d.text))));
+}
+
+
+// =====================================================================
+// Kiosk-Tablets: eingerichtete Geräte verwalten
+// =====================================================================
+async function aTablets() {
+  let list;
+  try { list = await api('/admin/tablets'); } catch (e) { return report(e); }
+  const url = `${location.origin}/tablet`;
+  const active = list.filter((d) => !d.revoked);
+  $('main').replaceChildren(h('div', { class: 'stack' },
+    h('div', { class: 'headrow' }, h('h2', {}, 'Kiosk-Tablets'),
+      h('a', { class: 'btn', href: '/tablet', target: '_blank', rel: 'noopener' }, 'Tablet-Ansicht öffnen ↗')),
+    h('section', { class: 'panel' }, h('h3', {}, 'So richtest du ein Tablet ein'),
+      h('ol', { class: 'steps' },
+        h('li', {}, 'Auf dem Tablet im Browser öffnen: ', h('strong', {}, url)),
+        h('li', {}, 'Mit deinem Admin-Benutzernamen und Passwort einmalig einrichten.'),
+        h('li', {}, 'Am besten als App auf den Startbildschirm legen (Browsermenü → „Zum Startbildschirm“). Dann läuft es im Vollbild.'),
+        h('li', {}, 'Kund:innen legen ihre PIN selbst fest: Einstellungen → „Tablet-PIN“. Nur wer eine PIN hat, erscheint am Tablet.')),
+      h('p', { class: 'hint' }, 'Am Tablet wird nach jeder Bestellung und nach 60 Sekunden ohne Eingabe automatisch abgemeldet.')),
+    h('h3', {}, `Eingerichtete Geräte (${active.length})`),
+    list.length ? table(['Name', 'Eingerichtet', 'Zuletzt aktiv', 'Status', ''], list.map((d) => h('tr', { class: d.revoked ? 'done' : '' },
+      h('td', {}, h('strong', {}, d.name)),
+      h('td', { class: 'nowrap' }, fmtDate(d.createdAt), h('div', { class: 'muted small' }, `von ${d.createdBy}`)),
+      h('td', { class: 'nowrap' }, d.lastSeenAt ? dt.format(new Date(d.lastSeenAt)) : '–'),
+      h('td', {}, d.revoked ? h('span', { class: 'tag' }, 'entfernt') : h('span', { class: 'tag ok' }, 'aktiv')),
+      h('td', {}, !d.revoked && h('button', { class: 'btn small', type: 'button', onclick: async () => {
+        if (!window.confirm(`„${d.name}“ entfernen? Das Gerät muss danach neu eingerichtet werden.`)) return;
+        try { await api(`/admin/tablets/${d.id}/revoke`, 'POST'); toast('Tablet entfernt.'); aTablets(); } catch (e) { report(e); }
+      } }, 'Entfernen')))))
+      : h('p', { class: 'muted' }, 'Noch kein Tablet eingerichtet.')));
 }
