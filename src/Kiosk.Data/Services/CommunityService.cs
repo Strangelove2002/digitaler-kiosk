@@ -14,7 +14,7 @@ public record ProfileView(User User, List<Badge> Badges, string? FavoriteArticle
     int OpenWishes);
 
 /// <summary>
-/// „Treffpunkt“: Geschenke, Nachrichten, Neuigkeiten, Geburtstage, Gemeinschaftsziele, Umfragen, Pinnwand,
+/// „Social Hub“: Geschenke, Nachrichten, Neuigkeiten, Geburtstage, Gemeinschaftsziele, Umfragen, Pinnwand,
 /// Pong-Bestenliste, Abzeichen und Profile. Käufe werden nie ohne ausdrückliche Zustimmung öffentlich gezeigt.
 /// </summary>
 public class CommunityService

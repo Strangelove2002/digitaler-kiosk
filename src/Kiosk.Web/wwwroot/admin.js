@@ -3,10 +3,30 @@
 // (der Server prüft das bei jedem Aufruf unter /api/admin zusätzlich).
 // Nutzt die Hilfsfunktionen aus app.js (h, $, api, toast, report, eur, dt, debounce, STATUS, SILENT).
 
+// Seitenleiste für Admins, in Gruppen. Einträge mit '--' sind Zwischenüberschriften.
+// Selten genutztes (Social-Funktionen, Datenschutz, Protokoll, eigenes Konto) liegt gesammelt unter „Einstellungen“.
 const ADMIN_VIEWS = [
-  ['a-articles', 'Artikel'], ['a-stock', 'Lager'], ['a-suppliers', 'Lieferanten'], ['a-customers', 'Benutzer'],
-  ['a-orders', 'Bestellungen'], ['a-debts', 'Offene Zahlungen'], ['a-cash', 'Kassenbuch'], ['a-report', 'Auswertung'], ['a-audit', 'Protokoll'], ['a-social', 'Social-Funktionen'], ['a-privacy', 'Datenschutz'], ['catalog', 'Shop'], ['community', 'Treffpunkt'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']
+  ['--', 'Sortiment'], ['a-articles', 'Artikel'], ['a-stock', 'Lager'], ['a-suppliers', 'Lieferanten'],
+  ['--', 'Verkauf & Geld'], ['a-orders', 'Bestellungen'], ['a-debts', 'Offene Zahlungen'], ['a-cash', 'Kassenbuch'], ['a-report', 'Auswertung'],
+  ['--', 'Menschen'], ['a-customers', 'Benutzer'], ['catalog', 'Shop'], ['community', 'Social Hub'], ['wishes', 'Wünsche'],
+  ['--', ''], ['settings', 'Einstellungen']
 ];
+const SETTINGS_TABS = [['account', '👤 Mein Konto'], ['a-social', '🧩 Social-Funktionen'], ['a-privacy', '🔒 Datenschutz'], ['a-audit', '📜 Protokoll']];
+
+/** Admin-Einstellungen: eigener Bereich mit Unterpunkten statt vieler Einträge in der Seitenleiste. */
+async function adminSettings() {
+  if (!SETTINGS_TABS.some((t) => t[0] === adm.setTab)) adm.setTab = 'account';
+  const sub = h('nav', { class: 'subnav', id: 'subnav', 'aria-label': 'Einstellungen' },
+    h('span', { class: 'subnavtitle' }, '⚙️ Einstellungen'),
+    h('div', { class: 'chips' }, SETTINGS_TABS.map(([k, label]) => h('button', {
+      class: 'chip' + (adm.setTab === k ? ' active' : ''), type: 'button', 'aria-current': adm.setTab === k ? 'page' : null,
+      onclick: () => { adm.setTab = k; adminSettings(); }
+    }, label))));
+  const old = $('subnav');
+  if (old) old.replaceWith(sub); else $('main').before(sub);
+  if (adm.setTab === 'account') viewSettings(); else await adminShow(adm.setTab);
+  window.scrollTo(0, 0);
+}
 
 // Buchungsarten: [Name im Server, Zahlenwert, Beschriftung]
 const MOVE_TYPES = [
@@ -1488,7 +1508,7 @@ async function aSocial() {
       state.features = await api('/admin/features', 'POST', values);
       msg.textContent = `${d.catalog.find((c) => c.key === key).title} ist jetzt ${input.checked ? 'eingeschaltet' : 'ausgeschaltet'}.`;
       toast(msg.textContent);
-      boot();   // Menü (Treffpunkt, Wünsche) sofort anpassen
+      boot();   // Menü (Social Hub, Wünsche) sofort anpassen
     } catch (e) { input.checked = !input.checked; values[key] = input.checked; report(e); }
     finally { input.disabled = false; }
   };
@@ -1505,7 +1525,7 @@ async function aSocial() {
         input, h('span', { class: 'slider', 'aria-hidden': 'true' })));
     }))),
     msg,
-    h('p', { class: 'hint' }, 'Sind Neuigkeiten, Pinnwand, Umfragen, Pong-Bestenliste, Ziele, Geburtstage und „Einen ausgeben“ alle aus, verschwindet der Menüpunkt „Treffpunkt“.')));
+    h('p', { class: 'hint' }, 'Sind Neuigkeiten, Pinnwand, Umfragen, Pong-Bestenliste, Ziele, Geburtstage und „Einen ausgeben“ alle aus, verschwindet der Menüpunkt „Social Hub“.')));
 }
 
 // =====================================================================

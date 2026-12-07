@@ -174,9 +174,14 @@ async function boot() {
   const nav = (id, label) => h('button', { class: 'btn navbtn', id: 'nav-' + id, type: 'button', onclick: () => show(id) }, label);
   const isAdmin = state.me && state.me.role === 'Admin';
   const views = (isAdmin ? ADMIN_VIEWS
-    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['community', 'Treffpunkt'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']]).slice();
+    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['community', 'Social Hub'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']]).slice();
   // Lieferanten (Kunde oder Admin) bekommen zusätzlich ihren eigenen Bereich – direkt vor „Einstellungen“.
-  if (state.me && state.me.isSupplier) views.splice(views.length - 1, 0, ['supplier', 'Lieferant']);
+  if (state.me && state.me.isSupplier) {
+    const sep = views.findIndex((v) => v[0] === '--' && !v[1]);
+    views.splice(sep >= 0 ? sep : views.length - 1, 0, ['supplier', 'Lieferant']);
+  }
+  // Früher eigene Menüpunkte, jetzt unter „Einstellungen“
+  if (isAdmin && ['a-audit', 'a-social', 'a-privacy'].includes(state.view)) { adm.setTab = state.view; state.view = 'settings'; }
   // Ausgeschaltete Social-Funktionen nicht im Menü zeigen
   for (const [id, on] of [['community', communityOn()], ['wishes', feat('wishes')]]) {
     const i = views.findIndex((v) => v[0] === id);
@@ -184,7 +189,7 @@ async function boot() {
   }
   if ((state.view === 'community' && !communityOn()) || (state.view === 'wishes' && !feat('wishes'))) state.view = 'catalog';
   if (state.view === 'profile') state.view = 'settings';
-  state.navIds = views.map((v) => v[0]);
+  state.navIds = views.filter((v) => v[0] !== '--').map((v) => v[0]);
   // Admin startet nach dem Anmelden in der Artikelverwaltung; spätere Neuaufbauten behalten die Ansicht.
   if (isAdmin && !state.adminLanded) {
     if (!String(state.view).startsWith('a-')) state.view = 'a-articles';
@@ -204,7 +209,9 @@ async function boot() {
             h('span', { class: 'muted small' }, roleLabel(me)))),
         bellButton(' side'),
         h('div', { class: 'debtslot' }),
-        h('nav', { class: 'nav' }, views.map(([id, label]) => nav(id, label))),
+        h('nav', { class: 'nav' }, views.map(([id, label]) => id === '--'
+          ? (label ? h('div', { class: 'navgroup', role: 'presentation' }, label) : h('div', { class: 'navsep', role: 'presentation' }))
+          : nav(id, label))),
         cartBtn(''),
         h('div', { class: 'spacer' }),
         h('div', { class: 'sidelabel' }, 'Darstellung'),
@@ -265,6 +272,8 @@ async function show(view) {
   if (typeof refreshBell === 'function') refreshBell();
   state.view = view;
   document.body.classList.remove('menu-open');
+  // Unterleiste der Admin-Einstellungen nur dort zeigen
+  if (view !== 'settings') { const sn = $('subnav'); if (sn) sn.remove(); }
   for (const id of state.navIds || []) {
     const b = $('nav-' + id); if (b) b.classList.toggle('active', id === view);
   }
@@ -277,6 +286,7 @@ async function show(view) {
   else if (view === 'privacy') await viewPrivacy();
   else if (view === 'wishes') await viewWishes();
   else if (view === 'community') await viewCommunity();
+  else if (state.me && state.me.role === 'Admin') await adminSettings();
   else viewSettings();
   window.scrollTo(0, 0);
 }
@@ -648,7 +658,7 @@ function viewSettings() {
     onchange: (e) => uploadAvatar(e, err)
   });
   $('main').replaceChildren(h('div', { class: 'settings' },
-    h('h2', {}, 'Einstellungen'),
+    h('h2', {}, m.role === 'Admin' ? 'Mein Konto' : 'Einstellungen'),
     h('section', { class: 'panel' },
       h('h3', {}, 'Profil'),
       h('div', { class: 'avatarrow' },
@@ -731,7 +741,7 @@ function displayNameForm(m) {
         } catch (ex) { errText(err, ex); }
       }
     },
-      h('label', {}, 'So sehen dich andere (Bewertungen, Wünsche, Treffpunkt)', input),
+      h('label', {}, 'So sehen dich andere (Bewertungen, Wünsche, Social Hub)', input),
       h('span', { class: 'hint' }, `Dein Benutzername „${m.username}“ zum Anmelden bleibt gleich. In den Bestellungen sieht der Kiosk weiterhin den Benutzernamen.`),
       err, h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'submit' }, 'Speichern'))));
 }

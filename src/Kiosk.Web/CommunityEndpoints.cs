@@ -15,7 +15,7 @@ public record ReactRequest(string? Emoji, bool Value);
 public record PongRequest(int Points, int CpuPoints);
 public record PersonDto(int UserId, string Name, string? AvatarVersion);
 
-/// <summary>Treffpunkt: Einen ausgeben, Nachrichten, Neuigkeiten, Geburtstage, Ziele, Umfragen, Pinnwand, Pong, Profile.</summary>
+/// <summary>Social Hub: Einen ausgeben, Nachrichten, Neuigkeiten, Geburtstage, Ziele, Umfragen, Pinnwand, Pong, Profile.</summary>
 internal static class CommunityEndpoints
 {
     private static int UserId(HttpContext ctx) => int.Parse(ApiEndpoints.ClaimValue(ctx.User, ClaimTypes.NameIdentifier)!);
@@ -71,7 +71,7 @@ internal static class CommunityEndpoints
             return Results.NoContent();
         });
 
-        // ---------- Startseite/Treffpunkt: Neuigkeiten, Geburtstage, Ziele ----------
+        // ---------- Startseite/Social Hub: Neuigkeiten, Geburtstage, Ziele ----------
         g.MapGet("/community", async (CommunityService svc, FeatureStore features) =>
         {
             var f = features.Get();

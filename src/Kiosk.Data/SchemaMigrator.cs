@@ -181,7 +181,7 @@ public static class SchemaMigrator
                 CREATE INDEX IF NOT EXISTS "IX_WishLikes_UserId" ON "WishLikes" ("UserId");
                 """);
         }),
-        (8, "Treffpunkt: Nachrichten, Neuigkeiten, Ziele, Umfragen, Pinnwand, Pong, Geschenke", async (c, tx) =>
+        (8, "Social Hub: Nachrichten, Neuigkeiten, Ziele, Umfragen, Pinnwand, Pong, Geschenke", async (c, tx) =>
         {
             await AddColumnAsync(c, tx, "Users", "BirthMonth", "INTEGER NULL");
             await AddColumnAsync(c, tx, "Users", "BirthDay", "INTEGER NULL");

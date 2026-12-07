@@ -66,7 +66,7 @@ Der Digitale Kiosk ist ein privates, nicht gewerbliches Angebot für Kolleginnen
 - Offene Zahlungen: offene Beträge, Zahlungen, Gutschriften und Korrekturen.
 - Bewertungen: Sterne, Kommentar und Zeitpunkt.
 - Wünsche: gewünschte Produkte, Notiz, Zeitpunkt und wer welchen Wunsch geliked hat.
-- Treffpunkt: Pinnwand-Beiträge und Reaktionen, Stimmen bei Umfragen, eingetragene Pong-Ergebnisse, „Einen ausgeben“ (wer wem was ausgibt, Nachricht), freiwillig angegebener Geburtstag (Tag und Monat), Lieblingsprodukt und persönliche Nachrichten.
+- Social Hub: Pinnwand-Beiträge und Reaktionen, Stimmen bei Umfragen, eingetragene Pong-Ergebnisse, „Einen ausgeben“ (wer wem was ausgibt, Nachricht), freiwillig angegebener Geburtstag (Tag und Monat), Lieblingsprodukt und persönliche Nachrichten.
 - Lieferanten: gemeldete Artikel, Lieferungen, Preise und Abrechnungen.
 - Einstellungen wie die gewählte Darstellung (hell/dunkel).
 - Ein Protokoll wichtiger Vorgänge (z. B. Buchungen, Preisänderungen), damit Bestand und Kasse nachvollziehbar bleiben.
@@ -76,13 +76,13 @@ Der Digitale Kiosk ist ein privates, nicht gewerbliches Angebot für Kolleginnen
 
 - Betrieb des Kiosks, Abwicklung deiner Bestellungen und offenen Zahlungen sowie Abrechnung mit Lieferanten: Art. 6 Abs. 1 lit. b DSGVO (Nutzungsverhältnis).
 - Protokoll, Sicherungskopien und Schutz vor Missbrauch: Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse an einem sicheren, nachvollziehbaren Betrieb).
-- Profilbild, Bewertungen, Wünsche und alles im Treffpunkt (Beiträge, Geburtstag, öffentliches Profil, Pong-Ergebnisse) sind freiwillig: Art. 6 Abs. 1 lit. a DSGVO (Einwilligung). Du kannst sie jederzeit selbst ändern oder löschen.
+- Profilbild, Bewertungen, Wünsche und alles im Social Hub (Beiträge, Geburtstag, öffentliches Profil, Pong-Ergebnisse) sind freiwillig: Art. 6 Abs. 1 lit. a DSGVO (Einwilligung). Du kannst sie jederzeit selbst ändern oder löschen.
 
 ## 4. Wer deine Daten sieht
 
 - Admins des Kiosks sehen Konten, Bestellungen und offene Zahlungen, soweit das für den Betrieb nötig ist.
 - Bewertungen und Wünsche sind für alle angemeldeten Nutzer sichtbar – zusammen mit deinem Anzeigenamen und, falls vorhanden, deinem Profilbild. Wie viele Likes ein Wunsch hat, sehen alle; wer geliked hat, wird nicht angezeigt.
-- Im Treffpunkt sehen alle angemeldeten Nutzer Pinnwand-Beiträge, eingetragene Pong-Ergebnisse und – falls angegeben – deinen Geburtstag (ohne Jahr). Abzeichen und Lieblingsprodukt nur, wenn du dein Profil öffentlich machst. Bei Umfragen werden nur Summen gezeigt, nie wer wie abgestimmt hat.
+- Im Social Hub sehen alle angemeldeten Nutzer Pinnwand-Beiträge, eingetragene Pong-Ergebnisse und – falls angegeben – deinen Geburtstag (ohne Jahr). Abzeichen und Lieblingsprodukt nur, wenn du dein Profil öffentlich machst. Bei Umfragen werden nur Summen gezeigt, nie wer wie abgestimmt hat.
 - Was du kaufst, ist nie öffentlich. Ausnahme: Wenn du jemandem etwas ausgibst und das ausdrücklich in den Neuigkeiten zeigen lässt.
 - Eine Weitergabe zu Werbezwecken findet nicht statt. Es gibt kein Tracking und keine Analyse-Werkzeuge.
 

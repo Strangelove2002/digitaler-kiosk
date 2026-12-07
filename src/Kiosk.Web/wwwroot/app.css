@@ -371,7 +371,7 @@ tr.next .tag { margin-left: .4rem; }
 .likebtn:disabled { cursor: default; opacity: .7; }
 .likebtn:not(:disabled):hover { border-color: var(--primary); }
 
-/* ---------- Treffpunkt ---------- */
+/* ---------- Social Hub ---------- */
 .bellbtn { position: relative; font-size: 1.1rem; background: none; border: 1px solid transparent; border-radius: 10px;
            min-width: 40px; min-height: 40px; cursor: pointer; color: var(--text); }
 .bellbtn.side { align-self: flex-start; margin: .2rem 0 .3rem; border-color: var(--line); padding: 0 .6rem; }
@@ -438,3 +438,12 @@ tr.next .tag { margin-left: .4rem; }
 .switch input:checked + .slider::after { transform: translateX(22px); }
 .switch input:focus-visible + .slider { outline: 2px solid var(--primary); outline-offset: 2px; }
 .switch input:disabled + .slider { opacity: .6; }
+
+/* ---------- Gruppierte Seitenleiste & Einstellungs-Bereich ---------- */
+.navgroup { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
+            padding: .8rem .9rem .25rem; }
+.navgroup:first-child { padding-top: .2rem; }
+.navsep { height: 1px; background: var(--line); margin: .6rem .5rem; }
+.subnav { max-width: 1100px; margin: 0 auto; padding: 1rem 1rem 0; display: grid; gap: .5rem; }
+.subnavtitle { font-weight: 700; font-size: 1.2rem; }
+.subnav .chips { margin: 0; padding-bottom: .6rem; border-bottom: 1px solid var(--line); }

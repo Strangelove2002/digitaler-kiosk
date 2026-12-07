@@ -157,7 +157,7 @@ await using (var con = new SqliteConnection($"Data Source={oldPath}"))
              + (SELECT COUNT(*) FROM pragma_table_info('Users') WHERE name IN ('BirthMonth','BirthDay','PublicProfile','FavoriteArticleId'))
              + (SELECT COUNT(*) FROM pragma_table_info('Orders') WHERE name IN ('GiftToUserId','GiftMessage'))
         """;
-    Check("Migration: Treffpunkt-Tabellen und -Spalten vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 15);
+    Check("Migration: Social Hub-Tabellen und -Spalten vorhanden", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 15);
     cmd.CommandText = "SELECT COALESCE(SUM(Remaining), 0) FROM StockBatches";
     Check("Migration: vorhandener Bestand wird zur ersten Charge (7 Stück)", Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 7);
     cmd.CommandText = "SELECT COUNT(*) FROM Users WHERE IsOwner = 1 AND Role = 1";
@@ -554,7 +554,7 @@ Check("Admin markiert als erfüllt; dann kein Like mehr",
 Check("Eigenen Wunsch löschen", (await fWishes.DeleteAsync(fifoBuyer, false, w2.Value.Id, "fifo")).Ok
     && (await fWishes.ListAsync(rater)).All(v => v.Wish.Id != w2.Value.Id));
 
-// Treffpunkt
+// Social Hub
 var comm = new CommunityService(fFactory, fOrders);
 Check("Ausgeben: nicht an sich selbst, max. 10 Stück",
     !(await comm.GiveAsync(rater, rater, cola.Id, 1, null, false)).Ok && !(await comm.GiveAsync(fifoBuyer, rater, cola.Id, 11, null, false)).Ok);
@@ -902,8 +902,8 @@ await using (var host = new KioskWebHost(articles, orders, users, stock, new Aud
         Check("Admin markiert Wunsch als erfüllt",
             (await admin.PostAsJsonAsync($"/api/admin/wishes/{wishId}/done", new { value = true })).IsSuccessStatusCode);
 
-        // ---------- Paket 6 über HTTP: Treffpunkt ----------
-        Check("Treffpunkt abrufbar", (await dora.GetAsync("/api/community")).IsSuccessStatusCode);
+        // ---------- Paket 6 über HTTP: Social Hub ----------
+        Check("Social Hub abrufbar", (await dora.GetAsync("/api/community")).IsSuccessStatusCode);
         var giftRes = await customer.PostAsJsonAsync("/api/gifts",
             new { toUserId = doraNew.User.Id, articleId = clubMate, quantity = 1, message = "Für dich!", showPublic = false });
         Check("Anna gibt Dora ein Club Mate aus", giftRes.IsSuccessStatusCode);

@@ -64,7 +64,7 @@ function openPong() {
     const me = st.me, cpu = st.cpu;
     const b = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
       b.disabled = true;
-      if (await savePongResult(me, cpu)) saveRow.replaceChildren(h('span', { class: 'muted small' }, 'Eingetragen ✓ – siehe Treffpunkt → Pong'));
+      if (await savePongResult(me, cpu)) saveRow.replaceChildren(h('span', { class: 'muted small' }, 'Eingetragen ✓ – siehe Social Hub → Pong'));
       else b.disabled = false;
     } }, `Ergebnis ${me}:${cpu} in die Bestenliste eintragen`);
     saveRow.replaceChildren(b);
