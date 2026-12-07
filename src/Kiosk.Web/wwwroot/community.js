@@ -1,6 +1,6 @@
 'use strict';
 // =====================================================================
-// Treffpunkt: Neuigkeiten, Geburtstage, Gemeinschaftsziele, Pinnwand, Umfragen,
+// Social Hub: Neuigkeiten, Geburtstage, Gemeinschaftsziele, Pinnwand, Umfragen,
 // Pong-Bestenliste, Profile mit Abzeichen, „Einen ausgeben“ und Nachrichten (Glocke).
 // =====================================================================
 
@@ -108,7 +108,7 @@ async function openProfile(userId) {
       ' Ändern unter „Einstellungen“.'));
 }
 
-// ---------- Treffpunkt ----------
+// ---------- Social Hub ----------
 async function viewCommunity() {
   const tabs = [['news', 'Neuigkeiten', feat('news') || feat('goals') || feat('birthdays')], ['board', 'Pinnwand', feat('board')],
     ['polls', 'Umfragen', feat('polls')], ['pong', '🏓 Pong', feat('pongBoard')]].filter((t) => t[2]);
@@ -117,7 +117,7 @@ async function viewCommunity() {
     onclick: () => { state.commTab = k; viewCommunity(); } }, label);
   const body = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Lädt …'));
   $('main').replaceChildren(h('div', { class: 'stack' },
-    h('div', { class: 'headrow' }, h('h2', {}, '🤝 Treffpunkt'),
+    h('div', { class: 'headrow' }, h('h2', {}, '🤝 Social Hub'),
       feat('gifts') && h('button', { class: 'btn', type: 'button', onclick: () => openGift() }, '🎁 Jemandem etwas ausgeben')),
     tabs.length > 1 && h('div', { class: 'chips' }, tabs.map(([k, label]) => tab(k, label))),
     body));
@@ -319,7 +319,7 @@ async function profileSettings() {
   return h('section', { class: 'panel' }, h('h3', {}, 'Profil & Geburtstag'),
     h('div', { class: 'formgrid' }, feat('birthdays') && [field('Geburtstag: Tag', day), field('Monat', month)],
       feat('profiles') && field('Lieblingsprodukt', fav)),
-    feat('birthdays') && h('span', { class: 'hint' }, 'Freiwillig. Dein Geburtstag (ohne Jahr) wird am Tag im Treffpunkt angezeigt, damit andere gratulieren können.'),
+    feat('birthdays') && h('span', { class: 'hint' }, 'Freiwillig. Dein Geburtstag (ohne Jahr) wird am Tag im Social Hub angezeigt, damit andere gratulieren können.'),
     feat('profiles') && h('label', { class: 'check' }, pub, ' Abzeichen und Lieblingsprodukt in meinem Profil für andere zeigen'),
     err,
     h('div', { class: 'actions' },

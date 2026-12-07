@@ -1,0 +1,17 @@
+{
+  "name": "Kiosk-Tablet",
+  "short_name": "Kiosk-Tablet",
+  "description": "Selbstbedienung am Kiosk: Namen antippen, PIN eingeben, fertig.",
+  "lang": "de",
+  "id": "/tablet",
+  "start_url": "/tablet",
+  "scope": "/",
+  "display": "fullscreen",
+  "background_color": "#14161c",
+  "theme_color": "#14161c",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

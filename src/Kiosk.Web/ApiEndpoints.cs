@@ -13,7 +13,7 @@ public record ErrorResponse(string Error, string? Code = null);
 public record LoginRequest(string? Username, string? Password);
 public record ChangePasswordRequest(string? OldPassword, string? NewPassword);
 public record ProfileDto(int Id, string Username, string DisplayName, string Role, bool MustChangePassword,
-    string Theme, bool HasAvatar, string? AvatarVersion, bool IsOwner, bool IsSupplier);
+    string Theme, bool HasAvatar, string? AvatarVersion, bool IsOwner, bool IsSupplier, bool HasPin = false);
 public record CategoryDto(int Id, string Name);
 public record RaterDto(int UserId, string Name, string? AvatarVersion, int Stars);
 public record ArticleDto(int Id, string Name, int CategoryId, string CategoryName, decimal Price,
@@ -40,7 +40,7 @@ internal static class ApiEndpoints
         new(u.Id, u.Username, u.DisplayName, u.Role.ToString(), u.MustChangePassword,
             u.Theme.ToString().ToLowerInvariant(), u.AvatarFile is not null,
             u.AvatarFile is null ? null : u.AvatarFile[..8],   // nur zum Neuladen im Browser
-            u.IsOwner, u.IsSupplier);
+            u.IsOwner, u.IsSupplier, u.PinHash != null);
 
     private static IResult Error(string message, int status, string? code = null) =>
         Results.Json(new ErrorResponse(message, code), statusCode: status);

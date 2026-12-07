@@ -26,6 +26,7 @@ public sealed class KioskWebHost : IAsyncDisposable
     private readonly RatingService _ratings;
     private readonly WishService _wishes;
     private readonly CommunityService _community;
+    private readonly TabletService _tablets;
     private readonly PrivacyStore _privacy;
     private readonly FeatureStore _features;
     private WebApplication? _app;
@@ -33,8 +34,9 @@ public sealed class KioskWebHost : IAsyncDisposable
     public KioskWebHost(ArticleService articles, OrderService orders, UserService users,
         StockService stock, AuditService audit, AvatarStore avatars, DebtService debts,
         ReportService reports, FavoriteService favorites, SupplierService suppliers, RatingService ratings,
-        WishService wishes, CommunityService community)
+        WishService wishes, CommunityService community, TabletService tablets)
     {
+        _tablets = tablets;
         _community = community;
         _wishes = wishes;
         _ratings = ratings;
@@ -99,6 +101,8 @@ public sealed class KioskWebHost : IAsyncDisposable
         builder.Services.AddSingleton(_ratings);
         builder.Services.AddSingleton(_wishes);
         builder.Services.AddSingleton(_community);
+        builder.Services.AddSingleton(_tablets);
+        builder.Services.AddSingleton<TabletSessions>();
         builder.Services.AddSingleton(_privacy);
         builder.Services.AddSingleton(_features);
 
@@ -144,7 +148,7 @@ public sealed class KioskWebHost : IAsyncDisposable
             hd["X-Content-Type-Options"] = "nosniff";
             hd["Referrer-Policy"] = "no-referrer";
             hd["X-Frame-Options"] = "DENY";
-            hd["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
+            hd["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'";
             if (ctx.Request.Path.StartsWithSegments("/api"))
             {
                 hd["Cache-Control"] = "no-store";
@@ -164,9 +168,10 @@ public sealed class KioskWebHost : IAsyncDisposable
         app.Use(async (ctx, next) =>
         {
             var p = ctx.Request.Path.Value;
-            if (HttpMethods.IsGet(ctx.Request.Method) && (p == "/" || p == "/index.html") && rootDir is not null)
+            var page = p is "/" or "/index.html" ? "index.html" : p is "/tablet" or "/tablet.html" ? "tablet.html" : null;
+            if (HttpMethods.IsGet(ctx.Request.Method) && page is not null && rootDir is not null)
             {
-                var file = Path.Combine(rootDir, "index.html");
+                var file = Path.Combine(rootDir, page);
                 if (File.Exists(file))
                 {
                     var v = Uri.EscapeDataString(VersionInfo.Current);
@@ -197,6 +202,7 @@ public sealed class KioskWebHost : IAsyncDisposable
         RatingEndpoints.Map(app);
         WishEndpoints.Map(app);
         CommunityEndpoints.Map(app);
+        TabletEndpoints.Map(app);
 
         try
         {

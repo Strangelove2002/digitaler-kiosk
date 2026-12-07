@@ -174,9 +174,14 @@ async function boot() {
   const nav = (id, label) => h('button', { class: 'btn navbtn', id: 'nav-' + id, type: 'button', onclick: () => show(id) }, label);
   const isAdmin = state.me && state.me.role === 'Admin';
   const views = (isAdmin ? ADMIN_VIEWS
-    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['community', 'Treffpunkt'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']]).slice();
+    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['community', 'Social Hub'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']]).slice();
   // Lieferanten (Kunde oder Admin) bekommen zusätzlich ihren eigenen Bereich – direkt vor „Einstellungen“.
-  if (state.me && state.me.isSupplier) views.splice(views.length - 1, 0, ['supplier', 'Lieferant']);
+  if (state.me && state.me.isSupplier) {
+    const sep = views.findIndex((v) => v[0] === '--' && !v[1]);
+    views.splice(sep >= 0 ? sep : views.length - 1, 0, ['supplier', 'Lieferant']);
+  }
+  // Früher eigene Menüpunkte, jetzt unter „Einstellungen“
+  if (isAdmin && ['a-audit', 'a-social', 'a-privacy'].includes(state.view)) { adm.setTab = state.view; state.view = 'settings'; }
   // Ausgeschaltete Social-Funktionen nicht im Menü zeigen
   for (const [id, on] of [['community', communityOn()], ['wishes', feat('wishes')]]) {
     const i = views.findIndex((v) => v[0] === id);
@@ -184,7 +189,7 @@ async function boot() {
   }
   if ((state.view === 'community' && !communityOn()) || (state.view === 'wishes' && !feat('wishes'))) state.view = 'catalog';
   if (state.view === 'profile') state.view = 'settings';
-  state.navIds = views.map((v) => v[0]);
+  state.navIds = views.filter((v) => v[0] !== '--').map((v) => v[0]);
   // Admin startet nach dem Anmelden in der Artikelverwaltung; spätere Neuaufbauten behalten die Ansicht.
   if (isAdmin && !state.adminLanded) {
     if (!String(state.view).startsWith('a-')) state.view = 'a-articles';
@@ -204,7 +209,9 @@ async function boot() {
             h('span', { class: 'muted small' }, roleLabel(me)))),
         bellButton(' side'),
         h('div', { class: 'debtslot' }),
-        h('nav', { class: 'nav' }, views.map(([id, label]) => nav(id, label))),
+        h('nav', { class: 'nav' }, views.map(([id, label]) => id === '--'
+          ? (label ? h('div', { class: 'navgroup', role: 'presentation' }, label) : h('div', { class: 'navsep', role: 'presentation' }))
+          : nav(id, label))),
         cartBtn(''),
         h('div', { class: 'spacer' }),
         h('div', { class: 'sidelabel' }, 'Darstellung'),
@@ -214,7 +221,8 @@ async function boot() {
           h('button', { class: 'versionbtn', id: 'version', type: 'button', title: 'Programmversion', onclick: versionClick },
             'Version ' + (state.version || '…')),
           h('button', { class: 'versionbtn', type: 'button', onclick: () => { document.body.classList.remove('menu-open'); show('privacy'); } },
-            'Datenschutz'))),
+            'Datenschutz'),
+          h('button', { class: 'versionbtn installlink', type: 'button', hidden: !state.installPrompt, onclick: installApp }, '📲 App installieren'))),
       h('div', { class: 'content' },
         h('header', { class: 'mobilebar' },
           h('button', { class: 'btn ghost', type: 'button', 'aria-label': 'Menü öffnen', onclick: () => document.body.classList.add('menu-open') }, '☰'),
@@ -265,6 +273,8 @@ async function show(view) {
   if (typeof refreshBell === 'function') refreshBell();
   state.view = view;
   document.body.classList.remove('menu-open');
+  // Unterleiste der Admin-Einstellungen nur dort zeigen
+  if (view !== 'settings') { const sn = $('subnav'); if (sn) sn.remove(); }
   for (const id of state.navIds || []) {
     const b = $('nav-' + id); if (b) b.classList.toggle('active', id === view);
   }
@@ -277,6 +287,7 @@ async function show(view) {
   else if (view === 'privacy') await viewPrivacy();
   else if (view === 'wishes') await viewWishes();
   else if (view === 'community') await viewCommunity();
+  else if (state.me && state.me.role === 'Admin') await adminSettings();
   else viewSettings();
   window.scrollTo(0, 0);
 }
@@ -648,7 +659,7 @@ function viewSettings() {
     onchange: (e) => uploadAvatar(e, err)
   });
   $('main').replaceChildren(h('div', { class: 'settings' },
-    h('h2', {}, 'Einstellungen'),
+    h('h2', {}, m.role === 'Admin' ? 'Mein Konto' : 'Einstellungen'),
     h('section', { class: 'panel' },
       h('h3', {}, 'Profil'),
       h('div', { class: 'avatarrow' },
@@ -667,6 +678,8 @@ function viewSettings() {
       themeSwitch(true),
       h('p', { class: 'hint' }, '„System“ folgt der Einstellung deines Geräts. Die Auswahl wird in deinem Konto gespeichert und gilt auf allen Geräten.')),
     displayNameForm(m),
+    pinForm(m),
+    installPanel(),
     h('section', { class: 'panel' },
       h('h3', {}, 'Passwort ändern'),
       passwordForm(false)),
@@ -703,6 +716,74 @@ async function removeAvatar(err) {
   } catch (ex) { if (!SILENT.has(ex.message)) err.textContent = ex.message; }
 }
 
+// ---------- Als App: Service Worker und Installation ----------
+state.installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  state.installPrompt = e;
+  document.querySelectorAll('.installslot').forEach((s) => s.replaceWith(installPanel()));
+  document.querySelectorAll('.installlink').forEach((b) => { b.hidden = false; });
+});
+window.addEventListener('appinstalled', () => { state.installPrompt = null; toast('Kiosk als App installiert. 🎉'); });
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+async function installApp() {
+  if (!state.installPrompt) { show('settings'); return; }
+  state.installPrompt.prompt();
+  try { await state.installPrompt.userChoice; } catch { /* egal */ }
+  state.installPrompt = null;
+  document.querySelectorAll('.installlink').forEach((b) => { b.hidden = true; });
+}
+
+/** Einstellungen: Kiosk als App auf Handy/PC installieren. */
+function installPanel() {
+  if (isStandalone()) return h('section', { class: 'panel installslot' }, h('h3', {}, '📲 App'), h('p', { class: 'muted' }, 'Du nutzt den Kiosk schon als App. 👍'));
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return h('section', { class: 'panel installslot' }, h('h3', {}, '📲 Als App installieren'),
+    h('p', { class: 'muted' }, 'Leg den Kiosk wie eine App auf deinen Startbildschirm – mit eigenem Symbol und ohne Browserleiste.'),
+    state.installPrompt
+      ? h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: installApp }, 'App installieren'))
+      : ios
+        ? h('p', {}, 'iPhone/iPad: In Safari unten auf ', h('strong', {}, 'Teilen ⬆️'), ' tippen und ', h('strong', {}, '„Zum Home-Bildschirm“'), ' wählen.')
+        : h('p', {}, 'Android/Chrome: Im Browsermenü ⋮ auf ', h('strong', {}, '„App installieren“'), ' bzw. ', h('strong', {}, '„Zum Startbildschirm hinzufügen“'),
+          ' tippen. Am PC (Chrome/Edge) erscheint dafür ein Symbol rechts in der Adressleiste.'));
+}
+
+/** Einstellungen: PIN für das Kiosk-Tablet. */
+function pinForm(m) {
+  const pin = h('input', { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: '6', autocomplete: 'off', placeholder: '4–6 Ziffern' });
+  const pin2 = h('input', { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: '6', autocomplete: 'off' });
+  const pw = h('input', { type: 'password', autocomplete: 'current-password' });
+  const err = h('p', { class: 'error', role: 'alert' });
+  return h('section', { class: 'panel' }, h('h3', {}, '📱 Tablet-PIN'),
+    h('p', { class: 'muted' }, m.hasPin
+      ? 'Du kannst dich am Kiosk-Tablet mit deinem Namen und deiner PIN anmelden.'
+      : 'Mit einer PIN kannst du direkt am Kiosk-Tablet einkaufen: Namen antippen, PIN eingeben, fertig. Ohne PIN erscheinst du dort nicht.'),
+    h('form', {
+      class: 'stack', onsubmit: async (e) => {
+        e.preventDefault(); err.textContent = '';
+        if (pin.value !== pin2.value) { err.textContent = 'Die beiden PINs stimmen nicht überein.'; return; }
+        try {
+          await api('/settings/pin', 'POST', { pin: pin.value, password: pw.value });
+          state.me = await api('/me');
+          toast(m.hasPin ? 'PIN geändert.' : 'PIN gespeichert – du erscheinst jetzt am Tablet.');
+          viewSettings();
+        } catch (ex) { errText(err, ex); }
+      }
+    },
+      h('div', { class: 'formgrid' }, field(m.hasPin ? 'Neue PIN' : 'PIN', pin), field('PIN wiederholen', pin2), field('Dein Passwort (zur Bestätigung)', pw)),
+      h('span', { class: 'hint' }, 'Keine einfachen PINs wie 1111 oder 1234. Nach 5 falschen Versuchen ist die PIN 5 Minuten gesperrt.'),
+      err,
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn primary', type: 'submit' }, m.hasPin ? 'PIN ändern' : 'PIN festlegen'),
+        m.hasPin && h('button', { class: 'btn', type: 'button', onclick: async () => {
+          if (!window.confirm('PIN löschen? Du erscheinst dann nicht mehr am Tablet.')) return;
+          try { await api('/settings/pin/remove', 'POST'); state.me = await api('/me'); toast('PIN gelöscht.'); viewSettings(); }
+          catch (ex) { errText(err, ex); }
+        } }, 'PIN löschen'))));
+}
+
 // ---------- Start ----------
 (async function init() {
   try {
@@ -731,7 +812,7 @@ function displayNameForm(m) {
         } catch (ex) { errText(err, ex); }
       }
     },
-      h('label', {}, 'So sehen dich andere (Bewertungen, Wünsche, Treffpunkt)', input),
+      h('label', {}, 'So sehen dich andere (Bewertungen, Wünsche, Social Hub)', input),
       h('span', { class: 'hint' }, `Dein Benutzername „${m.username}“ zum Anmelden bleibt gleich. In den Bestellungen sieht der Kiosk weiterhin den Benutzernamen.`),
       err, h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'submit' }, 'Speichern'))));
 }

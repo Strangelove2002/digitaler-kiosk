@@ -91,3 +91,15 @@ public class PongResult
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public bool Won => Points > CpuPoints;
 }
+
+/// <summary>Ein als Kiosk-Tablet eingerichtetes Gerät. Das Geräte-Token wird nur als SHA-256 gespeichert.</summary>
+public class TabletDevice
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public string TokenHash { get; set; } = "";
+    public string CreatedBy { get; set; } = "";
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? LastSeenAt { get; set; }
+    public bool Revoked { get; set; }
+}

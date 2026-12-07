@@ -13,12 +13,12 @@ public sealed record Features(
         ("ratings", "Bewertungen", "Sterne und Kommentare zu Artikeln"),
         ("wishes", "Wünsche", "Wunschliste mit Likes"),
         ("gifts", "Einen ausgeben", "Etwas für andere kaufen, mit Nachricht"),
-        ("birthdays", "Geburtstage", "Hinweis am Geburtstag im Shop und Treffpunkt"),
+        ("birthdays", "Geburtstage", "Hinweis am Geburtstag im Shop und Social Hub"),
         ("goals", "Gemeinschaftsziele", "Ziel mit Fortschrittsbalken und Belohnung"),
-        ("polls", "Umfragen", "Abstimmungen im Treffpunkt"),
+        ("polls", "Umfragen", "Abstimmungen im Social Hub"),
         ("board", "Pinnwand", "Beiträge mit Reaktionen"),
         ("pongBoard", "Pong-Bestenliste", "Ergebnisse eintragen und Bestenliste (Pong selbst bleibt)"),
-        ("news", "Neuigkeiten", "Verlauf im Treffpunkt"),
+        ("news", "Neuigkeiten", "Verlauf im Social Hub"),
         ("profiles", "Profile & Abzeichen", "Profilseiten mit Abzeichen und Lieblingsprodukt"),
     };
 }

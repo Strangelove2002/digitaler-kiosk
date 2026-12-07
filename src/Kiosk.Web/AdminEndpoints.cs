@@ -26,7 +26,7 @@ public record PurchasePriceDto(DateTime ValidFrom, decimal? Price, string Actor)
 public record MovementDto(int Id, DateTime CreatedAt, int ArticleId, string ArticleName, string Type, int Quantity,
     int StockAfter, string? Note, string Actor, decimal? UnitCost = null);
 public record CustomerDto(int Id, string Username, string DisplayName, bool IsLocked, bool MustChangePassword, DateTime CreatedAt,
-    string Role, bool IsOwner, bool IsSupplier);
+    string Role, bool IsOwner, bool IsSupplier, bool HasPin = false);
 public record NewCustomerDto(int Id, string Username, string Password);
 public record PasswordDto(string Password);
 public record AdminOrderItemDto(string Name, int Quantity, decimal UnitPrice, decimal RegularPrice, decimal LineTotal);
@@ -149,7 +149,7 @@ internal static class AdminEndpoints
             Results.Ok((await svc.ListAsync()).OrderByDescending(u => u.IsOwner).ThenBy(u => u.Role == UserRole.Admin ? 0 : 1)
                 .ThenBy(u => u.Username).Select(u =>
                 new CustomerDto(u.Id, u.Username, u.DisplayName, u.IsLocked, u.MustChangePassword, U(u.CreatedAt),
-                    u.Role.ToString(), u.IsOwner, u.IsSupplier)).ToList()));
+                    u.Role.ToString(), u.IsOwner, u.IsSupplier, u.PinHash != null)).ToList()));
 
         // Admin-Rechte: geben darf jeder Admin, entziehen nur der Inhaber
         g.MapPost("/customers/{id:int}/admin", async (int id, FlagRequest r, UserService svc, HttpContext ctx) =>
