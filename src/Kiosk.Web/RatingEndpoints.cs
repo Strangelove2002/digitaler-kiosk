@@ -51,19 +51,19 @@ internal static class RatingEndpoints
                 ratings = list.Select(r => new RatingDto(r.Id, r.UserId, r.User?.DisplayName ?? r.User?.Username ?? "?",
                     AvatarVersion(r.User), r.Stars, r.Comment, U(r.UpdatedAt), r.UserId == me)).ToList()
             });
-        });
+        }).RequireFeature(f => f.Ratings);
 
         g.MapPost("/articles/{id:int}/rating", async (int id, RateRequest r, RatingService svc, HttpContext ctx) =>
         {
             var res = await svc.RateAsync(UserId(ctx), id, r.Stars, r.Comment);
             return res.Ok ? Results.Ok(new { stars = res.Value!.Stars }) : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.Ratings);
 
         g.MapPost("/articles/{id:int}/rating/remove", async (int id, RatingService svc, HttpContext ctx) =>
         {
             var res = await svc.DeleteOwnAsync(UserId(ctx), id);
             return res.Ok ? Results.NoContent() : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.Ratings);
 
         // Welche Artikel darf ich bewerten, welche habe ich schon bewertet? (für „Meine Bestellungen“)
         g.MapGet("/ratings/mine", async (RatingService svc, HttpContext ctx) =>
@@ -72,14 +72,14 @@ internal static class RatingEndpoints
             var bought = await svc.GetBoughtArticleIdsAsync(me);
             var own = await svc.GetOwnAsync(me);
             return Results.Ok(new { ratable = bought.Order().ToList(), own = own.ToDictionary(k => k.Key.ToString(), v => v.Value.Stars) });
-        });
+        }).RequireFeature(f => f.Ratings);
 
         // Profilbild eines anderen Nutzers – nur wenn er bewertet oder sich etwas gewünscht hat (sonst privat) oder man Admin ist
-        g.MapGet("/users/{id:int}/avatar", async (int id, UserService users, RatingService ratings, WishService wishes,
+        g.MapGet("/users/{id:int}/avatar", async (int id, UserService users, CommunityService community,
             AvatarStore store, HttpContext ctx) =>
         {
             var isAdmin = ctx.User.IsInRole(nameof(UserRole.Admin));
-            if (id != UserId(ctx) && !isAdmin && !await ratings.HasRatedAsync(id) && !await wishes.HasWishAsync(id))
+            if (id != UserId(ctx) && !isAdmin && !await community.IsVisibleAsync(id))
                 return Results.NotFound();
             var u = await users.GetAsync(id);
             var path = store.PathFor(u?.AvatarFile);
@@ -94,7 +94,7 @@ internal static class RatingEndpoints
         {
             var res = await svc.DeleteAsync(id, Actor(ctx));
             return res.Ok ? Results.NoContent() : Fail(res.Error);
-        });
+        }).RequireFeature(f => f.Ratings);
 
         // Datenschutzerklärung bearbeiten darf nur der Inhaber
         admin.MapPost("/privacy", async (PrivacyRequest r, PrivacyStore store, UserService users, HttpContext ctx) =>

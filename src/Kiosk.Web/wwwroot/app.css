@@ -370,3 +370,71 @@ tr.next .tag { margin-left: .4rem; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .likebtn.on { color: #ff6b6b; border-color: #ff6b6b; } }
 .likebtn:disabled { cursor: default; opacity: .7; }
 .likebtn:not(:disabled):hover { border-color: var(--primary); }
+
+/* ---------- Treffpunkt ---------- */
+.bellbtn { position: relative; font-size: 1.1rem; background: none; border: 1px solid transparent; border-radius: 10px;
+           min-width: 40px; min-height: 40px; cursor: pointer; color: var(--text); }
+.bellbtn.side { align-self: flex-start; margin: .2rem 0 .3rem; border-color: var(--line); padding: 0 .6rem; }
+.bellbtn:hover { border-color: var(--primary); }
+.bellcount { position: absolute; top: -4px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px;
+             background: var(--sale); color: #fff; font-size: .7rem; font-weight: 700; line-height: 18px; text-align: center; }
+.bellcount[hidden] { display: none; }
+.notelist { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.notelist li { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .8rem; }
+.notelist li.unread { border-color: var(--primary); }
+.notelist p { margin: 0 0 .2rem; overflow-wrap: anywhere; }
+.namelink { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; text-align: left; }
+.namelink:hover, .namelink:focus-visible { text-decoration: underline; }
+.avatarlink { background: none; border: 0; padding: 0; cursor: pointer; border-radius: 50%; line-height: 0; }
+.giftlink { background: none; border: 0; color: var(--muted); font: inherit; font-size: .82rem; cursor: pointer; padding: .35rem 0 0; }
+.giftlink:hover { color: var(--text); text-decoration: underline; }
+.giftinfo { margin: .3rem 0; font-size: .9rem; }
+.bday { display: grid; gap: .5rem; border-color: var(--star); }
+.bdayrow { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.goal.reached { border-color: var(--ok); }
+.progress { height: 14px; border-radius: 999px; background: var(--line); overflow: hidden; margin: .6rem 0 .3rem; }
+.progress .bar { height: 100%; background: var(--primary); border-radius: 999px; transition: width .4s; }
+.goal.reached .progress .bar { background: var(--ok); }
+.commstrip { margin-bottom: .8rem; }
+.feed { list-style: none; margin: 0; padding: 0; display: grid; gap: .1rem; }
+.feed li { display: flex; justify-content: space-between; gap: .8rem; padding: .55rem 0; border-bottom: 1px solid var(--line); }
+.feed li span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.feed li .small { white-space: nowrap; }
+.post { display: grid; grid-template-columns: 32px 1fr; gap: .7rem; align-items: start; }
+.reactions { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; margin-top: .3rem; }
+.reactbtn { font: inherit; font-size: .9rem; min-height: 34px; min-width: 40px; padding: 0 .5rem; border-radius: 999px;
+            border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+.reactbtn.on { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); }
+.pollopts { display: grid; gap: .4rem; margin: .6rem 0 .3rem; }
+.pollopt { position: relative; overflow: hidden; display: flex; justify-content: space-between; gap: .6rem; text-align: left;
+           font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+           padding: .6rem .8rem; min-height: 44px; cursor: pointer; }
+.pollopt:not(:disabled):hover { border-color: var(--primary); }
+.pollopt.mine { border-color: var(--primary); font-weight: 600; }
+.pollopt:disabled { cursor: default; }
+.pollbar { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--primary) 18%, transparent); }
+.polltext, .pollpct { position: relative; }
+.poll.done { opacity: .85; }
+.profilehead { display: flex; gap: 1rem; align-items: center; margin-bottom: .6rem; }
+.profilehead h3 { margin: 0 0 .2rem; }
+.badges { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.badges li { display: flex; gap: .6rem; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: .5rem .7rem; }
+.badges li > span:last-child { display: grid; }
+.bicon { font-size: 1.5rem; }
+.plain { list-style: none; padding: 0; margin: 0; display: grid; gap: .3rem; }
+.pongsave { justify-content: center; margin-top: .6rem; }
+.modalbox h4 { margin: 1rem 0 .4rem; }
+
+/* ---------- Schalter (Social-Funktionen) ---------- */
+.switchlist { list-style: none; margin: 0; padding: 0; display: grid; }
+.switchlist li + li { border-top: 1px solid var(--line); }
+.switch { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1rem; padding: .8rem 0; cursor: pointer; position: relative; }
+.switchtext { display: grid; gap: .1rem; }
+.switch input { position: absolute; opacity: 0; width: 52px; height: 30px; right: 0; margin: 0; cursor: pointer; }
+.switch .slider { width: 52px; height: 30px; border-radius: 999px; background: var(--line); position: relative; transition: background .2s; }
+.switch .slider::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%;
+                         background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s; }
+.switch input:checked + .slider { background: var(--ok); }
+.switch input:checked + .slider::after { transform: translateX(22px); }
+.switch input:focus-visible + .slider { outline: 2px solid var(--primary); outline-offset: 2px; }
+.switch input:disabled + .slider { opacity: .6; }

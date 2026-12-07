@@ -19,6 +19,12 @@ public class User
     public bool IsOwner { get; set; }
     /// <summary>Lieferant: darf Artikel, Preise und Lieferungen melden (wirksam nach Genehmigung). Zusätzlich normal einkaufen.</summary>
     public bool IsSupplier { get; set; }
+    /// <summary>Geburtstag (nur Tag und Monat), freiwillig – wird dann am Tag im Kiosk angezeigt.</summary>
+    public int? BirthMonth { get; set; }
+    public int? BirthDay { get; set; }
+    /// <summary>Freiwillig: Abzeichen und Lieblingsprodukt auf dem Profil für andere sichtbar.</summary>
+    public bool PublicProfile { get; set; }
+    public int? FavoriteArticleId { get; set; }
     public List<Order> Orders { get; set; } = new();
 }
 
@@ -188,6 +194,9 @@ public class Order
     public decimal Total { get; set; }
     public decimal DiscountTotal { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    /// <summary>„Einen ausgeben“: Bestellung zahlt der Besteller, die Ware ist für diese Person.</summary>
+    public int? GiftToUserId { get; set; }
+    public string? GiftMessage { get; set; }
     public List<OrderItem> Items { get; set; } = new();
 }
 

@@ -37,7 +37,7 @@ jobs:
         run: |
           dotnet publish src/Kiosk.Host -c Release -r linux-x64 --self-contained true -o publish-linux -p:Version=${{ steps.ver.outputs.version }}
           # Sicherheitsprüfung: ohne Weboberfläche kein Paket
-          for f in Kiosk.Host wwwroot/index.html wwwroot/app.js wwwroot/admin.js wwwroot/supplier.js wwwroot/pong.js wwwroot/ratings.js wwwroot/wishes.js wwwroot/app.css; do
+          for f in Kiosk.Host wwwroot/index.html wwwroot/app.js wwwroot/admin.js wwwroot/supplier.js wwwroot/pong.js wwwroot/ratings.js wwwroot/wishes.js wwwroot/community.js wwwroot/app.css; do
             test -f "publish-linux/$f" || { echo "::error::$f fehlt im Paket"; exit 1; }
           done
           cp linux/install.sh linux/kiosk.service publish-linux/

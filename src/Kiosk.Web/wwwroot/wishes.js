@@ -52,7 +52,7 @@ async function viewWishes() {
       h('div', { class: 'wishhead' }, h('strong', { class: 'wishname' }, w.name),
         w.isDone && h('span', { class: 'tag ok' }, '✓ erfüllt')),
       w.note && h('p', { class: 'rcomment' }, w.note),
-      h('div', { class: 'muted small' }, `${w.userName}${w.isMine ? ' (du)' : ''} · ${fmtDate(w.createdAt)}`),
+      h('div', { class: 'muted small' }, personLink({ userId: w.userId, name: w.userName }), `${w.isMine ? ' (du)' : ''} · ${fmtDate(w.createdAt)}`),
       (w.isMine || isAdmin) && h('div', { class: 'actions' },
         isAdmin && h('button', {
           class: 'btn small', type: 'button', onclick: async () => {

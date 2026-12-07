@@ -81,8 +81,16 @@ public class WishService
     public async Task<Result> SetDoneAsync(int wishId, bool done, string actor)
     {
         await using var db = _factory.CreateDbContext();
-        var w = await db.Wishes.FirstOrDefaultAsync(x => x.Id == wishId);
+        var w = await db.Wishes.Include(x => x.Likes).FirstOrDefaultAsync(x => x.Id == wishId);
         if (w is null) return Result.Fail("Wunsch nicht gefunden.");
+        if (done && !w.IsDone)
+        {
+            // „Dein Wunsch ist da!“ – an die Person mit dem Wunsch und alle, die ihn geliked haben
+            CommunityLog.Notify(db, w.UserId, "wish", $"🌟 Dein Wunsch ist da: „{w.Name}“ gibt es jetzt im Kiosk!");
+            foreach (var l in w.Likes.Where(l => l.UserId != w.UserId))
+                CommunityLog.Notify(db, l.UserId, "wish", $"🌟 Ein Wunsch, den du geliked hast, ist da: „{w.Name}“");
+            CommunityLog.Activity(db, "wish", $"🌟 Wunsch erfüllt: {w.Name}", w.UserId);
+        }
         w.IsDone = done;
         w.DoneAt = done ? DateTime.UtcNow : null;
         w.DoneBy = done ? actor : null;

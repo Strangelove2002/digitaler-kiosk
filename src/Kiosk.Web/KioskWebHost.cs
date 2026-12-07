@@ -25,17 +25,21 @@ public sealed class KioskWebHost : IAsyncDisposable
     private readonly SupplierService _suppliers;
     private readonly RatingService _ratings;
     private readonly WishService _wishes;
+    private readonly CommunityService _community;
     private readonly PrivacyStore _privacy;
+    private readonly FeatureStore _features;
     private WebApplication? _app;
 
     public KioskWebHost(ArticleService articles, OrderService orders, UserService users,
         StockService stock, AuditService audit, AvatarStore avatars, DebtService debts,
         ReportService reports, FavoriteService favorites, SupplierService suppliers, RatingService ratings,
-        WishService wishes)
+        WishService wishes, CommunityService community)
     {
+        _community = community;
         _wishes = wishes;
         _ratings = ratings;
         _privacy = new PrivacyStore(Path.GetDirectoryName(Path.GetFullPath(avatars.Folder))!);
+        _features = new FeatureStore(Path.GetDirectoryName(Path.GetFullPath(avatars.Folder))!);
         _suppliers = suppliers;
         _reports = reports;
         _favorites = favorites;
@@ -94,7 +98,9 @@ public sealed class KioskWebHost : IAsyncDisposable
         builder.Services.AddSingleton(_suppliers);
         builder.Services.AddSingleton(_ratings);
         builder.Services.AddSingleton(_wishes);
+        builder.Services.AddSingleton(_community);
         builder.Services.AddSingleton(_privacy);
+        builder.Services.AddSingleton(_features);
 
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
         {
@@ -190,6 +196,7 @@ public sealed class KioskWebHost : IAsyncDisposable
         SupplierEndpoints.Map(app);
         RatingEndpoints.Map(app);
         WishEndpoints.Map(app);
+        CommunityEndpoints.Map(app);
 
         try
         {

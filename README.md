@@ -288,3 +288,31 @@ als Linux-Paket erstellt (Reiter „Actions“, Workflow „Test“).
 - Andere können Wünsche mit ♡ liken; die meistgelikten stehen oben. Den eigenen Wunsch kann man nicht liken.
 - Doppelte Wünsche werden erkannt („gib ihm einfach ein Like“).
 - Admins markieren Wünsche als „✓ Erfüllt“ oder löschen unpassende (wird protokolliert). Eigene Wünsche kann jeder selbst löschen.
+
+## Erweiterung Paket 6: Treffpunkt
+
+Neuer Menüpunkt **„Treffpunkt“** (für alle) mit Neuigkeiten, Pinnwand, Umfragen und Pong-Bestenliste, dazu die Glocke 🔔 für persönliche Nachrichten.
+
+- **Einen ausgeben 🎁:** Im Shop („🎁 Jemandem ausgeben“), im Treffpunkt oder im Profil. Bezahlt wird über das eigene Konto, die beschenkte Person bekommt eine Nachricht und holt es am Kiosk ab. Nur wenn man es ankreuzt, erscheint es in den Neuigkeiten.
+- **Geburtstage 🎂:** Freiwillig unter Einstellungen → „Profil & Geburtstag“ (nur Tag und Monat). Am Tag erscheint ein Hinweis im Shop und im Treffpunkt.
+- **„Dein Wunsch ist da!“:** Wird ein Wunsch als erfüllt markiert, bekommen die Person mit dem Wunsch und alle, die ihn geliked haben, eine Nachricht.
+- **Gemeinschaftsziel 🎯:** Admins legen ein Ziel an (z. B. 200 verkaufte Getränke im Dezember → Eis für alle). Der Fortschrittsbalken steht im Shop und im Treffpunkt. Wird das Ziel erreicht, bekommen alle eine Nachricht.
+- **Umfragen 🗳️:** Admins starten Umfragen mit 2–8 Antworten. Abstimmen ist geheim, es werden nur Summen gezeigt. Die Stimme lässt sich ändern, bis die Umfrage beendet ist.
+- **Pinnwand 💬:** Kurze Beiträge (bis 280 Zeichen) mit Reaktionen 👍❤️😂🎉😮. Eigene Beiträge löscht man selbst, Admins können unpassende löschen (protokolliert).
+- **Pong-Bestenliste 🏓:** Nach einem Spiel kann man das Ergebnis freiwillig eintragen. Ein 7:0 landet in den Neuigkeiten.
+- **Profile & Abzeichen:** Ein Klick auf einen Namen öffnet das Profil. Abzeichen (z. B. Erste Bewertung, Spendierfreudig, Pong-Legende, Wunscherfüller:in) und das Lieblingsprodukt sind nur sichtbar, wenn man sein Profil öffentlich macht.
+- **Neuigkeiten:** Neue Artikel, Bewertungen, erfüllte Wünsche, neue Ziele und Umfragen sowie freiwillig gezeigte Geschenke.
+
+**Datenschutz:** Was jemand kauft oder offen hat, wird nie öffentlich gezeigt. Es gibt keine Ranglisten nach Geld oder Menge. Abstimmungen sind geheim, Geburtstag und öffentliches Profil sind freiwillig. Die Vorlage der Datenschutzerklärung ist entsprechend ergänzt.
+
+**Social-Funktionen ein- und ausschalten**
+- Admin-Menü → „Social-Funktionen“: Schalter für Bewertungen, Wünsche, Einen ausgeben, Geburtstage, Gemeinschaftsziele, Umfragen, Pinnwand, Pong-Bestenliste, Neuigkeiten sowie Profile & Abzeichen.
+- Ausgeschaltet heißt: für Nutzer unsichtbar und auch über die Schnittstelle gesperrt. Vorhandene Daten bleiben erhalten. Jede Änderung wird protokolliert.
+- Gespeichert in `features.json` im Datenordner. Sind alle Treffpunkt-Funktionen aus, verschwindet der Menüpunkt „Treffpunkt“.
+
+**Datenschutz im Admin-Menü**
+- Die Datenschutzerklärung hat einen eigenen Punkt im Admin-Menü („Datenschutz“). Bearbeiten darf nur der Inhaber, andere Admins sehen sie nur.
+
+**Anzeigename**
+- Jeder kann unter „Einstellungen“ → „Anzeigename“ seinen Anzeigenamen ändern (2–40 Zeichen, nicht der Name einer anderen Person).
+- Der Benutzername zum Anmelden bleibt. In den Bestellungen beim Admin steht weiterhin der Benutzername, der Anzeigename klein daneben.

@@ -166,14 +166,23 @@ async function logout() {
 
 // ---------- Rahmen ----------
 async function boot() {
-  try { state.categories = await api('/categories'); await loadCatalog(); }
+  try {
+    [state.categories, state.features] = await Promise.all([api('/categories'), api('/features').catch(() => ({}))]);
+    await loadCatalog();
+  }
   catch (e) { report(e); return; }
   const nav = (id, label) => h('button', { class: 'btn navbtn', id: 'nav-' + id, type: 'button', onclick: () => show(id) }, label);
   const isAdmin = state.me && state.me.role === 'Admin';
   const views = (isAdmin ? ADMIN_VIEWS
-    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']]).slice();
+    : [['catalog', 'Kiosk'], ['orders', 'Bestellungen'], ['debts', 'Offene Zahlungen'], ['community', 'Treffpunkt'], ['wishes', 'Wünsche'], ['settings', 'Einstellungen']]).slice();
   // Lieferanten (Kunde oder Admin) bekommen zusätzlich ihren eigenen Bereich – direkt vor „Einstellungen“.
   if (state.me && state.me.isSupplier) views.splice(views.length - 1, 0, ['supplier', 'Lieferant']);
+  // Ausgeschaltete Social-Funktionen nicht im Menü zeigen
+  for (const [id, on] of [['community', communityOn()], ['wishes', feat('wishes')]]) {
+    const i = views.findIndex((v) => v[0] === id);
+    if (!on && i >= 0) views.splice(i, 1);
+  }
+  if ((state.view === 'community' && !communityOn()) || (state.view === 'wishes' && !feat('wishes'))) state.view = 'catalog';
   if (state.view === 'profile') state.view = 'settings';
   state.navIds = views.map((v) => v[0]);
   // Admin startet nach dem Anmelden in der Artikelverwaltung; spätere Neuaufbauten behalten die Ansicht.
@@ -193,6 +202,7 @@ async function boot() {
           avatarEl(me, 'md'),
           h('span', { class: 'who' }, h('strong', {}, me.displayName || me.username),
             h('span', { class: 'muted small' }, roleLabel(me)))),
+        bellButton(' side'),
         h('div', { class: 'debtslot' }),
         h('nav', { class: 'nav' }, views.map(([id, label]) => nav(id, label))),
         cartBtn(''),
@@ -210,6 +220,7 @@ async function boot() {
           h('button', { class: 'btn ghost', type: 'button', 'aria-label': 'Menü öffnen', onclick: () => document.body.classList.add('menu-open') }, '☰'),
           h('div', { class: 'brand' }, '🍬 Kiosk'),
           h('div', { class: 'debtslot' }),
+          bellButton(''),
           cartBtn(' compact'),
           h('button', { class: 'avatarbtn', type: 'button', 'aria-label': 'Einstellungen', onclick: () => show('settings') }, avatarEl(me, 'sm'))),
         h('main', { id: 'main' }))),
@@ -218,10 +229,15 @@ async function boot() {
   updateBadge();
   renderDebtBadge(state.debt);
   refreshDebt();
+  refreshBell();
   loadVersion();
   if (isAdmin && typeof refreshPendingBadge === 'function') refreshPendingBadge();
   show(state.view);
 }
+
+/** Ist eine Social-Funktion eingeschaltet? (Standard: ja) */
+function feat(key) { return !state.features || state.features[key] !== false; }
+function communityOn() { return ['news', 'board', 'polls', 'pongBoard', 'goals', 'birthdays', 'gifts'].some(feat); }
 
 function roleLabel(me) {
   const base = me.isOwner ? 'Inhaber' : me.role === 'Admin' ? 'Administrator' : 'Kunde';
@@ -246,6 +262,7 @@ function versionClick() {
 }
 
 async function show(view) {
+  if (typeof refreshBell === 'function') refreshBell();
   state.view = view;
   document.body.classList.remove('menu-open');
   for (const id of state.navIds || []) {
@@ -259,6 +276,7 @@ async function show(view) {
   else if (view === 'supplier') await viewSupplier();
   else if (view === 'privacy') await viewPrivacy();
   else if (view === 'wishes') await viewWishes();
+  else if (view === 'community') await viewCommunity();
   else viewSettings();
   window.scrollTo(0, 0);
 }
@@ -299,8 +317,10 @@ function viewCatalog() {
     }, 250)
   });
   $('main').replaceChildren(
-    h('div', { class: 'toolbar' }, search), h('div', { class: 'chips', id: 'chips' }), h('div', { id: 'grid' }));
+    h('div', { class: 'toolbar' }, search), h('div', { id: 'commslot' }), h('div', { class: 'chips', id: 'chips' }), h('div', { id: 'grid' }));
   renderChips(); renderGrid();
+  // Geburtstage und Gemeinschaftsziele oben im Shop
+  communityStrip().then((el) => { const slot = $('commslot'); if (el && slot) slot.replaceChildren(el); });
 }
 
 async function setFilter(p) {
@@ -383,7 +403,9 @@ function card(a) {
     h('div', { class: 'stock ' + stockCls }, a.stock <= 0 ? 'Ausverkauft' : a.stock <= 3 ? `Nur noch ${a.stock} verfügbar` : `Verfügbar: ${a.stock}`),
     a.onSale && a.saleEnd && h('div', { class: 'until' }, `Angebot bis ${new Date(a.saleEnd).toLocaleDateString('de-DE')}`),
     h('button', { class: 'btn primary', type: 'button', disabled: left <= 0, onclick: () => addToCart(a) },
-      a.stock <= 0 ? 'Ausverkauft' : left <= 0 ? 'Maximal im Warenkorb' : 'In den Warenkorb'));
+      a.stock <= 0 ? 'Ausverkauft' : left <= 0 ? 'Maximal im Warenkorb' : 'In den Warenkorb'),
+    a.stock > 0 && feat('gifts') && h('button', { class: 'giftlink', type: 'button', onclick: () => openGift({ articleId: a.id }),
+      'aria-label': `${a.name} jemandem ausgeben` }, '🎁 Jemandem ausgeben'));
 }
 
 function addToCart(a) {
@@ -493,11 +515,12 @@ function orderCard(o) {
       h('span', { class: 'ohtags' }, payTag(o),
         h('span', { class: 'status st' + (STATUS[o.status] || [o.status, 0])[1] }, (STATUS[o.status] || [o.status])[0]))),
     h('div', { class: 'muted small' }, dt.format(new Date(o.createdAt))),
+    o.giftTo && h('p', { class: 'giftinfo' }, `🎁 Ausgegeben an ${o.giftTo}`, o.giftMessage ? ` – „${o.giftMessage}“` : ''),
     h('ul', { class: 'items' }, o.items.map((i) => {
       const mine = (state.myRatings || {})[i.articleId];
       return h('li', {}, h('span', {}, `${i.quantity} × ${i.name}`),
         h('span', { class: 'itemright' },
-          o.status !== 'Storniert' && h('button', {
+          o.status !== 'Storniert' && feat('ratings') && h('button', {
             class: 'ratebtn' + (mine ? ' rated' : ''), type: 'button',
             title: mine ? `Deine Bewertung: ${mine} Sterne – ändern` : `${i.name} bewerten`,
             'aria-label': mine ? `${i.name}: deine Bewertung ${mine} Sterne, ändern` : `${i.name} bewerten`,
@@ -643,11 +666,12 @@ function viewSettings() {
       h('h3', {}, 'Darstellung'),
       themeSwitch(true),
       h('p', { class: 'hint' }, '„System“ folgt der Einstellung deines Geräts. Die Auswahl wird in deinem Konto gespeichert und gilt auf allen Geräten.')),
+    displayNameForm(m),
     h('section', { class: 'panel' },
       h('h3', {}, 'Passwort ändern'),
       passwordForm(false)),
-    h('div', { id: 'privacyslot' })));
-  if (m.isOwner) privacyEditor().then((box) => { const slot = $('privacyslot'); if (slot) slot.replaceWith(box); });
+    h('div', { id: 'profileslot' })));
+  profileSettings().then((box) => { const slot = $('profileslot'); if (slot && box) slot.replaceWith(box); });
 }
 
 async function uploadAvatar(e, err) {
@@ -689,3 +713,25 @@ async function removeAvatar(err) {
     if (state.me.mustChangePassword) renderChangePassword(true); else boot();
   } catch { renderLogin(); }
 })();
+
+
+/** Anzeigename selbst ändern. Der Benutzername (Anmeldung, Bestellungen beim Admin) bleibt gleich. */
+function displayNameForm(m) {
+  const input = h('input', { type: 'text', maxlength: '40', autocomplete: 'nickname', value: m.displayName || m.username });
+  const err = h('p', { class: 'error', role: 'alert' });
+  return h('section', { class: 'panel' }, h('h3', {}, 'Anzeigename'),
+    h('form', {
+      class: 'stack', onsubmit: async (e) => {
+        e.preventDefault(); err.textContent = '';
+        try {
+          await api('/settings/display-name', 'POST', { displayName: input.value });
+          state.me = await api('/me');
+          toast('Anzeigename geändert.');
+          boot();
+        } catch (ex) { errText(err, ex); }
+      }
+    },
+      h('label', {}, 'So sehen dich andere (Bewertungen, Wünsche, Treffpunkt)', input),
+      h('span', { class: 'hint' }, `Dein Benutzername „${m.username}“ zum Anmelden bleibt gleich. In den Bestellungen sieht der Kiosk weiterhin den Benutzernamen.`),
+      err, h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'submit' }, 'Speichern'))));
+}
